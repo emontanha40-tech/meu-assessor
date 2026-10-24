@@ -1,0 +1,30 @@
+# Segredos — nunca versionar
+.env
+*.env.local
+**/service-account*.json
+**/meu-assessor-*.json
+credenciais/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+.next/
+
+# Dados locais e arquivos recebidos
+dados/
+uploads/
+*.original
+
+# Sistema
+.DS_Store
+Thumbs.db
+~$*.xlsx
+
+# Fluxos n8n preenchidos com chaves (os modelos ficam em n8n/)
+/workflow-*.json

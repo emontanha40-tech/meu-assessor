@@ -1,0 +1,179 @@
+"""Regras da agenda: leitura de eventos, conflitos, calendários do assessor e rotina recorrente."""
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from assessor.agenda.rotina_padrao import CALENDARIOS, DIAS, itens_padrao
+from assessor.google.calendar import AgendaAPI
+from assessor.models import Calendario, RotinaItem
+
+FUSO = ZoneInfo("America/Sao_Paulo")
+RRULE_DIAS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+@dataclass
+class Evento:
+    titulo: str
+    inicio: datetime
+    fim: datetime
+    dia_inteiro: bool
+    calendario: str
+    ocupado: bool = True
+
+
+def _evento(item: dict, calendario: str) -> Evento | None:
+    if item.get("status") == "cancelled":
+        return None
+    st, en = item.get("start") or {}, item.get("end") or {}
+    titulo = item.get("summary") or "(sem título)"
+    ocupado = item.get("transparency") != "transparent"
+    if "date" in st:
+        ini = datetime.combine(date.fromisoformat(st["date"]), time(0), FUSO)
+        fim = datetime.combine(date.fromisoformat(en.get("date", st["date"])), time(0), FUSO)
+        return Evento(titulo, ini, fim, True, calendario, ocupado)
+    if "dateTime" not in st:
+        return None
+    ini = datetime.fromisoformat(st["dateTime"]).astimezone(FUSO)
+    fim = datetime.fromisoformat(en.get("dateTime", st["dateTime"])).astimezone(FUSO)
+    return Evento(titulo, ini, fim, False, calendario, ocupado)
+
+
+def _calendario_visivel(cal: dict) -> bool:
+    return bool(cal.get("selected") or cal.get("primary") or cal.get("accessRole") in ("owner", "writer"))
+
+
+def eventos_periodo(api: AgendaAPI, inicio: datetime, fim: datetime) -> list[Evento]:
+    eventos = []
+    for cal in api.listar_calendarios():
+        if not _calendario_visivel(cal):
+            continue
+        nome = cal.get("summaryOverride") or cal.get("summary", "")
+        for item in api.listar_eventos(cal["id"], inicio, fim):
+            if (e := _evento(item, nome)) is not None:
+                eventos.append(e)
+    return sorted(eventos, key=lambda e: (e.inicio, e.fim, e.titulo))
+
+
+def conflitos(eventos: list[Evento]) -> list[tuple[Evento, Evento]]:
+    """Pares de compromissos com horário que se sobrepõem (dia inteiro e 'livre' não contam)."""
+    com_hora = [e for e in eventos if not e.dia_inteiro and e.ocupado]
+    pares = []
+    for i, a in enumerate(com_hora):
+        for b in com_hora[i + 1:]:
+            if b.inicio >= a.fim:
+                break
+            if a.inicio < b.fim:
+                pares.append((a, b))
+    return pares
+
+
+def _hora(dt: datetime) -> str:
+    return dt.strftime("%H:%M")
+
+
+def nome_dia(d: date) -> str:
+    return f"{DIAS[d.weekday()].capitalize()}, {d:%d/%m}"
+
+
+def formatar(eventos: list[Evento], inicio: date, fim: date) -> str:
+    linhas = []
+    d = inicio
+    while d <= fim:
+        do_dia = [e for e in eventos if e.inicio.date() <= d < (e.fim.date() if e.dia_inteiro else d + timedelta(1))
+                  and (e.dia_inteiro or e.inicio.date() == d)]
+        linhas.append(f"*{nome_dia(d)}*")
+        if not do_dia:
+            linhas.append("• nada marcado")
+        for e in do_dia:
+            quando = "Dia todo" if e.dia_inteiro else f"{_hora(e.inicio)}–{_hora(e.fim)}"
+            linhas.append(f"• {quando} {e.titulo}")
+        linhas.append("")
+        d += timedelta(1)
+
+    pares = [(a, b) for a, b in conflitos(eventos) if inicio <= a.inicio.date() <= fim]
+    if pares:
+        linhas.append("⚠️ *Conflitos*")
+        for a, b in pares:
+            sobre_ini, sobre_fim = max(a.inicio, b.inicio), min(a.fim, b.fim)
+            linhas.append(f"• {DIAS[a.inicio.weekday()][:3]} {_hora(sobre_ini)}–{_hora(sobre_fim)}: "
+                          f"{a.titulo} × {b.titulo}")
+        linhas.append("Não mudo nada sem você pedir.")
+    return "\n".join(linhas).strip()
+
+
+def garantir_calendarios(s: Session, api: AgendaAPI) -> dict[str, str]:
+    """Cria só os calendários que faltam (reexecutar não duplica). Devolve chave → ID do Google."""
+    lista = api.listar_calendarios()
+    por_nome = {c.get("summary"): c["id"] for c in lista}
+    ids_existentes = set(por_nome.values())
+    resultado = {}
+    for chave, nome in CALENDARIOS.items():
+        reg = s.scalar(select(Calendario).where(Calendario.chave == chave))
+        gid = por_nome.get(nome) or (reg.google_id if reg and reg.google_id in ids_existentes else "")
+        if not gid:
+            gid = api.criar_calendario(nome, FUSO.key)["id"]
+        if reg is None:
+            reg = Calendario(chave=chave, nome=nome)
+            s.add(reg)
+        reg.google_id = gid
+        resultado[chave] = gid
+    s.commit()
+    return resultado
+
+
+def garantir_rotina(s: Session) -> None:
+    if s.scalar(select(RotinaItem.id).limit(1)) is None:
+        s.add_all(RotinaItem(**i) for i in itens_padrao())
+        s.commit()
+
+
+def rotina_pendente(s: Session) -> list[RotinaItem]:
+    return list(s.scalars(select(RotinaItem).where(RotinaItem.ativo, ~RotinaItem.condicional,
+                                                   RotinaItem.google_event_id == "")
+                          .order_by(RotinaItem.dia_semana, RotinaItem.inicio)))
+
+
+def corpo_rotina(item: RotinaItem, hoje: date) -> dict:
+    d = hoje + timedelta((item.dia_semana - hoje.weekday()) % 7)
+    descricao = "Rotina semanal (Meu Assessor)."
+    if item.horario_estimado:
+        descricao += " Horário estimado — ajuste se precisar."
+    if item.observacao:
+        descricao += f" {item.observacao}."
+    if item.inicio is None:
+        inicio, fim = {"date": d.isoformat()}, {"date": (d + timedelta(1)).isoformat()}
+    else:
+        inicio = {"dateTime": datetime.combine(d, item.inicio).isoformat(), "timeZone": FUSO.key}
+        fim = {"dateTime": datetime.combine(d, item.fim or item.inicio).isoformat(), "timeZone": FUSO.key}
+    return {"summary": item.atividade, "description": descricao, "start": inicio, "end": fim,
+            "recurrence": [f"RRULE:FREQ=WEEKLY;BYDAY={RRULE_DIAS[item.dia_semana]}"],
+            "extendedProperties": {"private": {"origem": "meu-assessor", "rotina_id": str(item.id)}}}
+
+
+def criar_rotina(s: Session, api: AgendaAPI, ids: dict[str, str], hoje: date) -> int:
+    """Cria os eventos recorrentes que ainda não existem. Grava um a um: se cair no meio, retoma sem duplicar."""
+    n = 0
+    for item in rotina_pendente(s):
+        ev = api.criar_evento(ids[item.calendario_chave], corpo_rotina(item, hoje))
+        item.google_event_id = ev["id"]
+        s.commit()
+        n += 1
+    return n
+
+
+def descrever_rotina(s: Session) -> str:
+    itens = list(s.scalars(select(RotinaItem).where(RotinaItem.ativo)
+                           .order_by(RotinaItem.dia_semana, RotinaItem.inicio)))
+    linhas, dia_atual = [], None
+    for i in itens:
+        if i.dia_semana != dia_atual:
+            dia_atual = i.dia_semana
+            linhas.append(f"*{DIAS[i.dia_semana].capitalize()}*")
+        quando = "dia todo" if i.inicio is None else f"{i.inicio:%H:%M}–{i.fim:%H:%M}" if i.fim else f"{i.inicio:%H:%M}"
+        marcas = (" _(horário estimado)_" if i.horario_estimado else "") + (" _(não vou fixar: só quando tiver)_"
+                                                                          if i.condicional else "")
+        linhas.append(f"• {quando} {i.atividade}{marcas}")
+    return "\n".join(linhas)

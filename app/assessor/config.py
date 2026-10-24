@@ -1,0 +1,43 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Toda configuração vem de variáveis de ambiente (ver docker-compose.yml e .env)."""
+
+    model_config = SettingsConfigDict(env_file=None, extra="ignore")
+
+    database_url: str = "sqlite:///./assessor.db"
+
+    # WhatsApp (Evolution)
+    evolution_url: str = "http://evolution:8080"
+    evolution_api_key: str = ""
+    evolution_instancia: str = "meu-assessor"
+    grupo_id: str = ""  # único chat que o robô lê; todo o resto é descartado
+
+    # Repasse dos eventos ao n8n (fluxos legados continuam funcionando)
+    n8n_forward_url: str = ""
+
+    # IA
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+
+    fuso: str = "America/Sao_Paulo"
+
+    # Nome do pastor atendido (ex.: Eduardo); vazio = só "pastor"
+    pastor_nome: str = ""
+
+    # Criptografia de tokens/dados sensíveis (Fernet, base64 de 32 bytes)
+    secret_key: str = ""
+
+    # Google (OAuth "App para computador": redirect em loopback)
+    google_client_file: str = "/app/credenciais/google_oauth_client.json"
+    google_redirect_uri: str = "http://127.0.0.1:8000/"
+
+    resumo_diario_hora: str = "06:30"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

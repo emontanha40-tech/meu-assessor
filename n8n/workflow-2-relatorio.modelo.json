@@ -1,0 +1,130 @@
+{
+  "name": "Meu Assessor – Relatório 20h",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 20 * * *"
+            }
+          ]
+        }
+      },
+      "id": "r1",
+      "name": "Todo dia 20h",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "COLE_A_URL_DA_PLANILHA"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultName": "Página1"
+        },
+        "options": {}
+      },
+      "id": "r2",
+      "name": "Ler planilha",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        300
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// ====== CONFIGURE AQUI (mesmos valores do outro fluxo) ======\nconst CONFIG = {\n  grupo: 'COLE_O_ID_DO_GRUPO@g.us',\n  evoUrl: 'http://evolution:8080',\n  evoKey: 'SUA_EVOLUTION_API_KEY',\n  instancia: 'meu-assessor',\n};\n// ============================================================\nconst hoje = $now.setZone('America/Sao_Paulo');\nconst dataHoje = hoje.toFormat('dd/LL/yyyy');\n\nconst num = (v) => {\n  if (typeof v === 'number') return v;\n  let s = String(v ?? '').replace(/[^\\d,.-]/g, '');\n  if (s.includes(',')) s = s.replace(/\\./g, '').replace(',', '.');\n  return Number(s) || 0;\n};\nconst brl = (v) => 'R$' + v.toFixed(2).replace('.', ',');\n\nconst linhas = $input.all().map(i => i.json).filter(r => String(r.data || '').trim() === dataHoje);\nconst doTipo = (t) => linhas.filter(r => String(r.tipo).toLowerCase() === t);\nconst soma = (t) => doTipo(t).reduce((s, r) => s + num(r.valor), 0);\n\nlet msg;\nif (!linhas.length) {\n  msg = `📊 Hoje ${hoje.toFormat('dd/LL')}: nada registrado.`;\n} else {\n  const vendas = soma('venda'), gastos = soma('gasto');\n  msg = `📊 Hoje ${hoje.toFormat('dd/LL')}: ${doTipo('venda').length} venda(s) (${brl(vendas)}), `\n      + `${doTipo('gasto').length} gasto(s) (${brl(gastos)}). Lucro: ${brl(vendas - gastos)}.`;\n  const lista = (t, titulo) => {\n    const xs = doTipo(t);\n    return xs.length ? `\\n\\n${titulo}:\\n` + xs.map(r => '• ' + r.descricao).join('\\n') : '';\n  };\n  msg += lista('ideia', '💡 Ideias') + lista('tarefa', '📝 Tarefas') + lista('cliente', '👤 Clientes');\n}\nreturn [{ json: { ...CONFIG, msg } }];\n"
+      },
+      "id": "r3",
+      "name": "Montar relatório",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.evoUrl }}/message/sendText/{{ $json.instancia }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $json.evoKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $json.grupo, text: $json.msg }) }}",
+        "options": {}
+      },
+      "id": "r4",
+      "name": "Enviar no WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Todo dia 20h": {
+      "main": [
+        [
+          {
+            "node": "Ler planilha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler planilha": {
+      "main": [
+        [
+          {
+            "node": "Montar relatório",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar relatório": {
+      "main": [
+        [
+          {
+            "node": "Enviar no WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  }
+}

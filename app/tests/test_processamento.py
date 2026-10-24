@@ -1,0 +1,165 @@
+import base64
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from assessor.canais.evolution import EvolutionCanal
+from assessor.config import Settings
+from assessor.db import Base
+from assessor.models import ExecucaoAgente, Mensagem
+from assessor.processamento import processar
+
+GRUPO = "120363000000000000@g.us"
+
+
+class CanalFake(EvolutionCanal):
+    """Usa o parser real da Evolution; só o envio/download são falsos."""
+
+    def __init__(self):
+        super().__init__("http://x", "k", "meu-assessor")
+        self.enviadas: list[tuple[str, str]] = []
+
+    def enviar_texto(self, chat_id, texto):
+        self.enviadas.append((chat_id, texto))
+        return f"ENVIADA-{len(self.enviadas)}"
+
+    def baixar_midia_base64(self, msg):
+        return base64.b64encode(b"audio-bytes").decode()
+
+
+class IAFake:
+    def __init__(self, intencao="conversa", resposta="Olá!", transcricao="quais compromissos tenho amanhã"):
+        self.intencao, self.resposta, self.transcricao = intencao, resposta, transcricao
+        self.chamadas = []
+
+    def json_chat(self, sistema, usuario):
+        self.chamadas.append(usuario)
+        return {"intencao": self.intencao, "resposta": self.resposta}
+
+    def transcrever(self, audio, nome="audio.ogg"):
+        return self.transcricao
+
+
+@pytest.fixture
+def s():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as sessao:
+        yield sessao
+
+
+@pytest.fixture
+def cfg():
+    return Settings(grupo_id=GRUPO, database_url="sqlite://")
+
+
+def evento(texto="oi", wa_id="ABC1", chat=GRUPO, message=None):
+    return {"event": "messages.upsert", "instance": "meu-assessor",
+            "data": {"key": {"id": wa_id, "remoteJid": chat, "fromMe": True},
+                     "message": message if message is not None else {"conversation": texto}}}
+
+
+def test_ignora_outras_conversas_sem_armazenar(s, cfg):
+    canal = CanalFake()
+    r = processar(evento(chat="5543999999999@s.whatsapp.net"), s, canal, IAFake(), cfg)
+    assert r == "ignorado:outro_chat"
+    assert s.scalars(select(Mensagem)).all() == []
+    assert canal.enviadas == []
+
+
+def test_ignora_eventos_que_nao_sao_mensagem(s, cfg):
+    assert processar({"event": "connection.update", "data": {}}, s, CanalFake(), IAFake(), cfg) == "ignorado:evento"
+
+
+def test_conversa_responde_com_prefixo_e_registra(s, cfg):
+    canal = CanalFake()
+    r = processar(evento("bom dia"), s, canal, IAFake(resposta="Bom dia, pastor!"), cfg)
+    assert r == "respondido:conversa"
+    assert canal.enviadas == [(GRUPO, "🤖 Bom dia, pastor!")]
+    msgs = s.scalars(select(Mensagem).order_by(Mensagem.id)).all()
+    assert [(m.direcao, m.wa_id) for m in msgs] == [("entrada", "ABC1"), ("saida", "ENVIADA-1")]
+    ex = s.scalars(select(ExecucaoAgente)).one()
+    assert ex.status == "ok" and ex.intencao == "conversa"
+
+
+def test_webhook_repetido_nao_duplica(s, cfg):
+    canal = CanalFake()
+    processar(evento("oi", wa_id="X"), s, canal, IAFake(), cfg)
+    assert processar(evento("oi", wa_id="X"), s, canal, IAFake(), cfg) == "ignorado:duplicada"
+    assert len(canal.enviadas) == 1
+
+
+def test_eco_da_resposta_do_robo_nao_gera_loop(s, cfg):
+    canal = CanalFake()
+    processar(evento("oi"), s, canal, IAFake(), cfg)
+    # a Evolution devolve no webhook a própria mensagem enviada pelo robô
+    eco = evento(canal.enviadas[0][1], wa_id="ENVIADA-1")
+    assert processar(eco, s, canal, IAFake(), cfg) == "ignorado:robo"
+    # mesmo que o texto não tivesse prefixo, o ID já gravado barra a duplicação
+    assert processar(evento("qualquer", wa_id="ENVIADA-1"), s, canal, IAFake(), cfg) == "ignorado:duplicada"
+    assert len(canal.enviadas) == 1
+
+
+def test_respostas_do_n8n_sao_ignoradas(s, cfg):
+    assert processar(evento("✅ Registrado (venda): bolo"), s, CanalFake(), IAFake(), cfg) == "ignorado:robo"
+
+
+def test_modulo_nao_construido_nao_inventa_dados(s, cfg):
+    canal = CanalFake()
+    r = processar(evento("quanto gastei este mês?"), s, canal, IAFake(intencao="financas"), cfg)
+    assert r == "respondido:financas"
+    assert "Etapa 6" in canal.enviadas[0][1] and "não está ativo" in canal.enviadas[0][1]
+
+
+def test_agenda_sem_google_conectado_orienta_a_conectar(s, cfg):
+    canal = CanalFake()
+    r = processar(evento("quais compromissos tenho amanhã?"), s, canal, IAFake(intencao="agenda"), cfg)
+    assert r == "respondido:agenda"
+    assert "conectar agenda" in canal.enviadas[0][1]
+
+
+def test_comandos_locais_nao_chamam_ia(s, cfg):
+    ia = IAFake()
+    canal = CanalFake()
+    processar(evento("status", wa_id="1"), s, canal, ia, cfg)
+    processar(evento("/ajuda", wa_id="2"), s, canal, ia, cfg)
+    assert ia.chamadas == []
+    assert "Status do Meu Assessor" in canal.enviadas[0][1]
+    assert "Agenda" in canal.enviadas[1][1]
+
+
+def test_sem_chave_de_ia_avisa(s, cfg):
+    canal = CanalFake()
+    assert processar(evento("oi"), s, canal, None, cfg) == "respondido:sem_ia"
+    assert "OPENAI_API_KEY" in canal.enviadas[0][1]
+
+
+def test_audio_e_transcrito_e_roteado(s, cfg):
+    canal = CanalFake()
+    ia = IAFake(intencao="agenda")
+    r = processar(evento(wa_id="AUD", message={"audioMessage": {"seconds": 4}}), s, canal, ia, cfg)
+    assert r == "respondido:agenda"
+    assert ia.chamadas == ["quais compromissos tenho amanhã"]
+    entrada = s.scalars(select(Mensagem).where(Mensagem.wa_id == "AUD")).one()
+    assert entrada.tipo == "audio" and entrada.texto == "quais compromissos tenho amanhã"
+
+
+def test_documento_recebido_e_avisado_honestamente(s, cfg):
+    canal = CanalFake()
+    msg = {"documentMessage": {"fileName": "agenda.pdf", "caption": ""}}
+    assert processar(evento(wa_id="DOC", message=msg), s, canal, IAFake(), cfg) == "respondido:documento"
+    assert "Etapa 3" in canal.enviadas[0][1]
+
+
+def test_falha_da_ia_vira_registro_e_aviso(s, cfg):
+    class IAQuebrada(IAFake):
+        def json_chat(self, sistema, usuario):
+            raise RuntimeError("timeout")
+
+    canal = CanalFake()
+    assert processar(evento("oi"), s, canal, IAQuebrada(), cfg) == "erro"
+    ex = s.scalars(select(ExecucaoAgente)).one()
+    assert ex.status == "erro" and "timeout" in ex.erro
+    assert canal.enviadas[0][1].startswith("🤖 ⚠️")

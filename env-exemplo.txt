@@ -1,0 +1,22 @@
+# Copie este arquivo para .env e troque os valores.
+# Use so letras e numeros: sem espacos, acentos ou simbolos.
+
+POSTGRES_PASSWORD=troque-esta-senha
+EVOLUTION_API_KEY=troque-esta-chave
+N8N_ENCRYPTION_KEY=troque-esta-chave-longa
+
+# ID do grupo "Meu Assessor" no WhatsApp (termina em @g.us)
+GRUPO_ID=
+
+# Chave de criptografia dos tokens (gere com:
+# python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+SECRET_KEY=
+
+# Nome do pastor que o assessor atende (ex.: Eduardo)
+PASTOR_NOME=
+
+# Horario do resumo diario no WhatsApp (HH:MM)
+RESUMO_DIARIO_HORA=06:30
+
+# Chave da OpenAI (https://platform.openai.com/api-keys) - IA e transcricao de audio
+OPENAI_API_KEY=

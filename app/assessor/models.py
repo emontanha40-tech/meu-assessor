@@ -1,0 +1,174 @@
+"""Modelo de dados — Etapa 1 (núcleo + base institucional).
+
+Tabelas de agenda/PDF entram na Etapa 2/3 com migrações próprias.
+"""
+from datetime import date, datetime, time
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, Time, func
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from assessor.db import Base
+
+
+class Mensagem(Base):
+    """Histórico do WhatsApp. wa_id único garante deduplicação e evita loop:
+    toda mensagem enviada pelo robô é gravada aqui antes do eco do webhook chegar."""
+
+    __tablename__ = "mensagem"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    wa_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    direcao: Mapped[str] = mapped_column(String(8))  # entrada | saida
+    tipo: Mapped[str] = mapped_column(String(16), default="texto")  # texto | audio | documento | outro
+    texto: Mapped[str] = mapped_column(Text, default="")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExecucaoAgente(Base):
+    """Registro de cada execução de agente (auditoria)."""
+
+    __tablename__ = "execucao_agente"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mensagem_id: Mapped[int | None] = mapped_column(ForeignKey("mensagem.id"))
+    agente: Mapped[str] = mapped_column(String(32))
+    intencao: Mapped[str] = mapped_column(String(32), default="")
+    entrada: Mapped[str] = mapped_column(Text, default="")
+    saida: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="ok")  # ok | erro
+    erro: Mapped[str] = mapped_column(Text, default="")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ConfirmacaoPendente(Base):
+    """Ações sensíveis aguardando 'sim' do usuário."""
+
+    __tablename__ = "confirmacao_pendente"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    acao: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="pendente")  # pendente | confirmada | recusada | expirada
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Preferencia(Base):
+    """Memória de preferências e instruções autorizadas pelo usuário."""
+
+    __tablename__ = "preferencia"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chave: Mapped[str] = mapped_column(String(64), unique=True)
+    valor: Mapped[str] = mapped_column(Text)
+    origem: Mapped[str] = mapped_column(String(32), default="usuario")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# ---------------- Agenda (Etapa 2) ----------------
+
+class CredencialGoogle(Base):
+    """Tokens OAuth da conta Google do usuário — sempre cifrados (SE-002)."""
+
+    __tablename__ = "credencial_google"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conta_email: Mapped[str] = mapped_column(String(160), default="")
+    refresh_token_enc: Mapped[str] = mapped_column(Text, default="")
+    access_token_enc: Mapped[str] = mapped_column(Text, default="")
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    escopos: Mapped[str] = mapped_column(Text, default="")
+
+
+class Calendario(Base):
+    """Calendários do assessor no Google (chave interna → ID do Google)."""
+
+    __tablename__ = "calendario"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chave: Mapped[str] = mapped_column(String(32), unique=True)
+    nome: Mapped[str] = mapped_column(String(120))
+    google_id: Mapped[str] = mapped_column(String(255), default="")
+
+
+class RotinaItem(Base):
+    """Rotina semanal pastoral, editável. Vira evento recorrente no Google após confirmação."""
+
+    __tablename__ = "rotina_item"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dia_semana: Mapped[int] = mapped_column(Integer)  # 0=segunda … 6=domingo
+    inicio: Mapped[time | None] = mapped_column(Time)  # None = dia inteiro
+    fim: Mapped[time | None] = mapped_column(Time)
+    atividade: Mapped[str] = mapped_column(String(160))
+    calendario_chave: Mapped[str] = mapped_column(String(32))
+    horario_estimado: Mapped[bool] = mapped_column(Boolean, default=False)  # "Manhã", "Noite"…
+    condicional: Mapped[bool] = mapped_column(Boolean, default=False)  # "quando programado": não vira evento fixo
+    observacao: Mapped[str] = mapped_column(String(255), default="")
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    google_event_id: Mapped[str] = mapped_column(String(255), default="")
+
+
+# ---------------- Base institucional (PA-001) ----------------
+
+class OrgUnidade(Base):
+    """Divisão → União → Associação → Distrito (auto-relacionamento)."""
+
+    __tablename__ = "org_unidade"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(16))  # divisao | uniao | associacao | distrito
+    nome: Mapped[str] = mapped_column(String(160))
+    sigla: Mapped[str] = mapped_column(String(16), default="")
+    pai_id: Mapped[int | None] = mapped_column(ForeignKey("org_unidade.id"))
+
+    pai: Mapped["OrgUnidade | None"] = relationship(remote_side="OrgUnidade.id")
+
+
+class Igreja(Base):
+    __tablename__ = "igreja"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(160))
+    distrito_id: Mapped[int | None] = mapped_column(ForeignKey("org_unidade.id"))
+    cidade: Mapped[str] = mapped_column(String(120), default="")
+    endereco: Mapped[str] = mapped_column(String(255), default="")
+    pastor_responsavel: Mapped[str] = mapped_column(String(160), default="")
+    situacao: Mapped[str] = mapped_column(String(32), default="ativa")
+    origem: Mapped[str] = mapped_column(String(64), default="")
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                    onupdate=func.now())
+
+
+class Membro(Base):
+    __tablename__ = "membro"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    id_oficial: Mapped[str] = mapped_column(String(64), default="")
+    nome: Mapped[str] = mapped_column(String(160))
+    igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"))
+    situacao: Mapped[str] = mapped_column(String(32), default="")
+    data_batismo: Mapped[date | None] = mapped_column(Date)
+    data_nascimento: Mapped[date | None] = mapped_column(Date)
+    contato_autorizado: Mapped[str] = mapped_column(String(120), default="")
+    departamento: Mapped[str] = mapped_column(String(80), default="")
+    funcao: Mapped[str] = mapped_column(String(80), default="")
+    origem: Mapped[str] = mapped_column(String(64), default="")
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                    onupdate=func.now())
+
+
+class Lider(Base):
+    __tablename__ = "lider"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int | None] = mapped_column(ForeignKey("membro.id"))
+    nome: Mapped[str] = mapped_column(String(160))
+    igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"))
+    departamento: Mapped[str] = mapped_column(String(80), default="")
+    cargo: Mapped[str] = mapped_column(String(80), default="")
+    inicio: Mapped[date | None] = mapped_column(Date)
+    fim: Mapped[date | None] = mapped_column(Date)
+    contato_autorizado: Mapped[str] = mapped_column(String(120), default="")
+    responsabilidades: Mapped[str] = mapped_column(Text, default="")
+    ordem: Mapped[int] = mapped_column(Integer, default=0)

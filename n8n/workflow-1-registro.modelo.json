@@ -1,0 +1,445 @@
+{
+  "name": "Meu Assessor – Registro",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "meu-assessor",
+        "options": {}
+      },
+      "id": "n1",
+      "name": "Webhook Evolution",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "meu-assessor"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ====== CONFIGURE AQUI ======\nconst CONFIG = {\n  grupo: 'COLE_O_ID_DO_GRUPO@g.us',      // ID do grupo \"Meu Assessor\" (veja o LEIA-ME, passo 6)\n  evoUrl: 'http://evolution:8080',        // URL da Evolution (no Railway: a URL pública dela)\n  evoKey: 'SUA_EVOLUTION_API_KEY',        // a mesma EVOLUTION_API_KEY do .env\n  instancia: 'meu-assessor',              // nome da instância criada no manager\n  openaiKey: 'sk-SUA_CHAVE_OPENAI',\n};\n// ============================\nconst body = $input.first().json.body || {};\nif (body.event !== 'messages.upsert') return [];\nconst d = body.data || {};\nconst key = d.key || {};\nif (key.remoteJid !== CONFIG.grupo) return [];\nconst m = d.message || {};\nconst isAudio = !!m.audioMessage;\nconst texto = (m.conversation || (m.extendedTextMessage && m.extendedTextMessage.text) || '').trim();\nif (!isAudio && !texto) return [];\n// ignora as respostas do próprio assessor (evita loop infinito)\nif (/^(✅|📊|⚠️)/.test(texto)) return [];\nreturn [{ json: { ...CONFIG, instancia: body.instance || CONFIG.instancia, isAudio, texto, raw: { key, message: m } } }];\n"
+      },
+      "id": "n2",
+      "name": "Extrair mensagem",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.isAudio }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "n3",
+      "name": "É áudio?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.evoUrl }}/chat/getBase64FromMediaMessage/{{ $json.instancia }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $json.evoKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: $json.raw, convertToMp4: false }) }}",
+        "options": {}
+      },
+      "id": "n4",
+      "name": "Baixar áudio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "toBinary",
+        "sourceProperty": "base64",
+        "options": {
+          "fileName": "audio.ogg",
+          "mimeType": "audio/ogg"
+        }
+      },
+      "id": "n5",
+      "name": "Converter em arquivo",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Extrair mensagem').first().json.openaiKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "model",
+              "value": "whisper-1"
+            },
+            {
+              "name": "language",
+              "value": "pt"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n6",
+      "name": "Transcrever (Whisper)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "texto",
+              "value": "={{ $json.text }}",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "origem",
+              "value": "audio",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n7",
+      "name": "Texto do áudio",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1320,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s3",
+              "name": "texto",
+              "value": "={{ $json.texto }}",
+              "type": "string"
+            },
+            {
+              "id": "s4",
+              "name": "origem",
+              "value": "texto",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "n8",
+      "name": "Texto digitado",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1320,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Extrair mensagem').first().json.openaiKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'Você extrai dados de mensagens de um empreendedor brasileiro. Responda SOMENTE com um JSON no formato {\"tipo\": \"venda|gasto|ideia|tarefa|cliente|outro\", \"descricao\": \"resumo curto\", \"valor\": 0, \"cliente\": \"\"}. valor é um número em reais (ex: trinta reais = 30; 1,5 mil = 1500), ou 0 se não houver. cliente é o nome da pessoa citada, ou vazio. Use exatamente um dos tipos listados.' }, { role: 'user', content: $json.texto } ] }) }}",
+        "options": {}
+      },
+      "id": "n9",
+      "name": "Classificar (GPT)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Texto do áudio').isExecuted\n  ? $('Texto do áudio').first().json\n  : $('Texto digitado').first().json;\n\nlet r = {};\ntry {\n  r = JSON.parse($input.first().json.choices[0].message.content);\n} catch (e) {\n  r = { tipo: 'outro', descricao: base.texto, valor: 0, cliente: '' };\n}\nconst tipos = ['venda', 'gasto', 'ideia', 'tarefa', 'cliente', 'outro'];\nconst t = String(r.tipo || '').toLowerCase();\nconst tipo = tipos.includes(t) ? t : 'outro';\nconst valor = Number(String(r.valor ?? 0).replace(',', '.')) || 0;\nconst agora = $now.setZone('America/Sao_Paulo');\n\nreturn [{ json: {\n  data: agora.toFormat('dd/LL/yyyy'),\n  hora: agora.toFormat('HH:mm'),\n  tipo,\n  descricao: r.descricao || base.texto,\n  valor,\n  cliente: r.cliente || '',\n  origem: base.origem,\n  transcricao_original: base.texto,\n} }];\n"
+      },
+      "id": "n10",
+      "name": "Montar linha",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "COLE_A_URL_DA_PLANILHA"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gid=0",
+          "cachedResultName": "Página1"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {
+          "cellFormat": "RAW"
+        }
+      },
+      "id": "n11",
+      "name": "Salvar na planilha",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1980,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Extrair mensagem').first().json.evoUrl }}/message/sendText/{{ $('Extrair mensagem').first().json.instancia }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $('Extrair mensagem').first().json.evoKey }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ number: $('Extrair mensagem').first().json.grupo, text: '✅ Registrado (' + $('Montar linha').first().json.tipo + '): ' + $('Montar linha').first().json.descricao + ($('Montar linha').first().json.valor > 0 ? ' – R$ ' + $('Montar linha').first().json.valor.toFixed(2).replace('.', ',') : '') }) }}",
+        "options": {}
+      },
+      "id": "n12",
+      "name": "Responder no WhatsApp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Evolution": {
+      "main": [
+        [
+          {
+            "node": "Extrair mensagem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extrair mensagem": {
+      "main": [
+        [
+          {
+            "node": "É áudio?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "É áudio?": {
+      "main": [
+        [
+          {
+            "node": "Baixar áudio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto digitado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Baixar áudio": {
+      "main": [
+        [
+          {
+            "node": "Converter em arquivo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converter em arquivo": {
+      "main": [
+        [
+          {
+            "node": "Transcrever (Whisper)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcrever (Whisper)": {
+      "main": [
+        [
+          {
+            "node": "Texto do áudio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto do áudio": {
+      "main": [
+        [
+          {
+            "node": "Classificar (GPT)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto digitado": {
+      "main": [
+        [
+          {
+            "node": "Classificar (GPT)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classificar (GPT)": {
+      "main": [
+        [
+          {
+            "node": "Montar linha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Montar linha": {
+      "main": [
+        [
+          {
+            "node": "Salvar na planilha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Salvar na planilha": {
+      "main": [
+        [
+          {
+            "node": "Responder no WhatsApp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  }
+}

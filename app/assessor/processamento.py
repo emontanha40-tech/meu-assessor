@@ -1,0 +1,118 @@
+"""Pipeline de uma mensagem recebida: filtrar → deduplicar → (transcrever) → coordenar → responder → registrar."""
+import base64
+import logging
+import uuid
+from collections.abc import Callable
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from assessor.agentes.base import Contexto
+from assessor.agentes.coordenador import coordenar
+from assessor.canais.base import Canal, MensagemRecebida
+from assessor.config import Settings
+from assessor.google.calendar import AgendaAPI
+from assessor.ia.provedor import ProvedorIA
+from assessor.models import CredencialGoogle, ExecucaoAgente, Mensagem
+
+# Session -> cliente da agenda, ou None quando a Google Agenda não está conectada
+AgendaFactory = Callable[[Session], AgendaAPI | None]
+
+log = logging.getLogger("assessor")
+
+PREFIXO_ROBO = "🤖"
+# Respostas do fluxo n8n legado ("✅ Registrado...", "📊 Hoje...") também não são comandos.
+PREFIXOS_IGNORADOS = (PREFIXO_ROBO, "✅", "📊", "⚠️")
+
+
+def eh_mensagem_de_robo(texto: str) -> bool:
+    return texto.lstrip().startswith(PREFIXOS_IGNORADOS)
+
+
+def enviar(s: Session, canal: Canal, chat_id: str, texto: str) -> None:
+    corpo = f"{PREFIXO_ROBO} {texto}"
+    wa_id = canal.enviar_texto(chat_id, corpo) or f"saida-{uuid.uuid4()}"
+    # gravar o ID faz o eco desta mensagem no webhook cair na deduplicação
+    s.add(Mensagem(wa_id=wa_id, direcao="saida", tipo="texto", texto=corpo))
+    s.commit()
+
+
+def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> str:
+    entradas = s.scalar(select(func.count()).select_from(Mensagem).where(Mensagem.direcao == "entrada"))
+    conta = s.scalar(select(CredencialGoogle.conta_email)) if agenda_ligada else ""
+    return ("*Status do Meu Assessor*\n"
+            "• WhatsApp: conectado\n"
+            f"• Inteligência: {'ligada' if ia else 'desligada (falta OPENAI_API_KEY)'}\n"
+            f"• Google Agenda: {'conectada' + (f' ({conta})' if conta else '') if agenda_ligada else 'não conectada'}\n"
+            f"• Mensagens recebidas no histórico: {entradas}\n"
+            "• Etapa atual: 2 — agenda")
+
+
+def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg: Settings,
+              agenda_factory: AgendaFactory | None = None) -> str:
+    msg = canal.interpretar_webhook(corpo)
+    if msg is None:
+        return "ignorado:evento"
+    if not cfg.grupo_id or msg.chat_id != cfg.grupo_id:
+        return "ignorado:outro_chat"  # nada de outras conversas é armazenado
+    if eh_mensagem_de_robo(msg.texto):
+        return "ignorado:robo"
+
+    registro = Mensagem(wa_id=msg.wa_id, direcao="entrada", tipo=msg.tipo, texto=msg.texto)
+    s.add(registro)
+    try:
+        s.commit()
+    except IntegrityError:
+        s.rollback()
+        return "ignorado:duplicada"
+
+    execucao = ExecucaoAgente(mensagem_id=registro.id, agente="coordenador", entrada=msg.texto)
+    try:
+        texto = _texto_da_mensagem(msg, canal, ia)
+        if texto is None:
+            resposta, intencao = _resposta_sem_texto(msg, ia)
+        else:
+            if msg.tipo == "audio":
+                registro.texto = texto
+                execucao.entrada = texto
+            api = agenda_factory(s) if agenda_factory else None
+            ctx = Contexto(s=s, agenda=api, status=status_sistema(s, ia, api is not None))
+            res = coordenar(texto, ia, ctx)
+            resposta, intencao = res.resposta, res.intencao
+        enviar(s, canal, msg.chat_id, resposta)
+        execucao.intencao, execucao.saida = intencao, resposta
+        s.add(execucao)
+        s.commit()
+        return f"respondido:{intencao}"
+    except Exception as e:  # noqa: BLE001 — qualquer falha vira registro + aviso, nunca silêncio
+        log.exception("falha ao processar mensagem %s", msg.wa_id)
+        s.rollback()
+        execucao.status, execucao.erro = "erro", repr(e)[:2000]
+        s.add(execucao)
+        s.commit()
+        try:
+            enviar(s, canal, msg.chat_id, "⚠️ Opa, deu um problema com essa mensagem. Já anotei aqui pra corrigir. Pode tentar de novo?")
+        except Exception:  # noqa: BLE001
+            log.exception("falha ao enviar aviso de erro")
+        return "erro"
+
+
+def _texto_da_mensagem(msg: MensagemRecebida, canal: Canal, ia: ProvedorIA | None) -> str | None:
+    if msg.tipo == "texto":
+        return msg.texto
+    if msg.tipo == "audio" and ia is not None:
+        audio = base64.b64decode(canal.baixar_midia_base64(msg))
+        return ia.transcrever(audio) or None
+    return None
+
+
+def _resposta_sem_texto(msg: MensagemRecebida, ia: ProvedorIA | None) -> tuple[str, str]:
+    if msg.tipo == "audio":
+        if ia is None:
+            return "Recebi seu áudio, mas pra ouvir ele eu preciso da OPENAI_API_KEY no arquivo .env.", "sem_ia"
+        return "Não consegui entender o áudio. Pode mandar de novo ou escrever?", "audio_vazio"
+    if msg.tipo == "documento":
+        return ("Recebi o documento! Ler PDFs (como a agenda da ANP) entra na *Etapa 3*, "
+                "então por enquanto ainda não consigo abrir ele."), "documento"
+    return "Por enquanto eu entendo só texto e áudio.", "nao_suportado"

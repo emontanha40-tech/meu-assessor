@@ -1,0 +1,185 @@
+import logging
+import secrets
+from contextlib import asynccontextmanager
+
+import httpx
+from fastapi import BackgroundTasks, Depends, FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from assessor import agendador
+from assessor.agenda import servico
+from assessor.agentes import agenda
+from assessor.agentes.base import Contexto
+from assessor.canais.base import Canal
+from assessor.canais.evolution import EvolutionCanal
+from assessor.config import Settings, get_settings
+from assessor.db import SessionLocal
+from assessor.google import oauth
+from assessor.google.calendar import AgendaAPI, GoogleCalendar
+from assessor.ia.provedor import OpenAIProvedor, ProvedorIA
+from assessor.models import Preferencia
+from assessor.processamento import PREFIXO_ROBO, enviar, processar
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("assessor")
+
+
+def obter_canal() -> Canal:
+    cfg = get_settings()
+    return EvolutionCanal(cfg.evolution_url, cfg.evolution_api_key, cfg.evolution_instancia)
+
+
+def obter_ia() -> ProvedorIA | None:
+    cfg = get_settings()
+    return OpenAIProvedor(cfg.openai_api_key, cfg.openai_model) if cfg.openai_api_key else None
+
+
+def obter_sessao_factory():
+    return SessionLocal
+
+
+def agenda_google(s: Session) -> AgendaAPI | None:
+    return GoogleCalendar(lambda: oauth.access_token(s)) if oauth.conectado(s) else None
+
+
+def obter_agenda_factory():
+    return agenda_google
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    sched = agendador.iniciar(SessionLocal, obter_canal, agenda_google)
+    yield
+    sched.shutdown(wait=False)
+
+
+app = FastAPI(title="Meu Assessor", version="0.2.0", lifespan=lifespan)
+
+
+@app.get("/health")
+def health(sessao_factory=Depends(obter_sessao_factory)):
+    with sessao_factory() as s:
+        s.execute(text("SELECT 1"))
+        google = oauth.conectado(s)
+    return {"status": "ok", "ia": bool(get_settings().openai_api_key), "google_agenda": google}
+
+
+@app.post("/webhook/evolution")
+async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
+                            canal: Canal = Depends(obter_canal),
+                            ia: ProvedorIA | None = Depends(obter_ia),
+                            cfg: Settings = Depends(get_settings),
+                            sessao_factory=Depends(obter_sessao_factory),
+                            agenda_factory=Depends(obter_agenda_factory)):
+    corpo = await request.json()
+    if cfg.n8n_forward_url:
+        tarefas.add_task(_repassar_n8n, cfg.n8n_forward_url, corpo, canal, cfg.grupo_id)
+    tarefas.add_task(_processar, corpo, canal, ia, cfg, sessao_factory, agenda_factory)
+    return {"ok": True}  # responde rápido; a Evolution não espera o processamento
+
+
+def _processar(corpo, canal, ia, cfg, sessao_factory, agenda_factory):
+    with sessao_factory() as s:
+        resultado = processar(corpo, s, canal, ia, cfg, agenda_factory)
+    if resultado not in ("ignorado:evento", "ignorado:outro_chat"):
+        log.info("webhook: %s", resultado)
+
+
+def deve_repassar_n8n(corpo: dict, canal: Canal, grupo_id: str) -> bool:
+    """Só mensagens do grupo autorizado vão ao n8n — e nunca as respostas do próprio robô."""
+    msg = canal.interpretar_webhook(corpo)
+    return (msg is not None and bool(grupo_id) and msg.chat_id == grupo_id
+            and not msg.texto.lstrip().startswith(PREFIXO_ROBO))
+
+
+def _repassar_n8n(url: str, corpo: dict, canal: Canal, grupo_id: str):
+    if not deve_repassar_n8n(corpo, canal, grupo_id):
+        return
+    try:
+        httpx.post(url, json=corpo, timeout=10)
+    except httpx.HTTPError as e:
+        log.warning("repasse ao n8n falhou: %s", e)
+
+
+# ---------------- Google OAuth ----------------
+
+def _pagina(titulo: str, texto: str, ok: bool = True) -> HTMLResponse:
+    cor = "#1F2A44" if ok else "#9B1C1C"
+    return HTMLResponse(f"""<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Meu Assessor</title>
+<body style="font-family:system-ui,sans-serif;background:#F3F4F6;margin:0;display:grid;place-items:center;min-height:100vh">
+<main style="background:#fff;padding:32px 28px;border-radius:12px;max-width:440px;margin:16px;box-shadow:0 1px 3px #0002">
+<h1 style="color:{cor};font-size:22px;margin:0 0 12px">{titulo}</h1>
+<p style="color:#374151;line-height:1.5;margin:0">{texto}</p></main></body></html>""")
+
+
+def _pref(s: Session, chave: str, valor: str | None = None) -> str:
+    p = s.scalar(select(Preferencia).where(Preferencia.chave == chave))
+    if valor is None:
+        return p.valor if p else ""
+    if p is None:
+        p = Preferencia(chave=chave, valor=valor, origem="sistema")
+        s.add(p)
+    p.valor = valor
+    s.commit()
+    return valor
+
+
+@app.get("/google/conectar")
+def google_conectar(sessao_factory=Depends(obter_sessao_factory)):
+    try:
+        oauth.cliente()
+    except FileNotFoundError:
+        return _pagina("Falta a credencial do Google",
+                       "O arquivo da credencial OAuth ainda não foi colocado em "
+                       "<code>app/credenciais/google_oauth_client.json</code>.", ok=False)
+    state = secrets.token_urlsafe(24)
+    verifier, challenge = oauth.novo_pkce()
+    with sessao_factory() as s:
+        _pref(s, "oauth_state", state)
+        _pref(s, "oauth_verifier", verifier)
+    return RedirectResponse(oauth.url_autorizacao(state, challenge))
+
+
+@app.get("/")
+def raiz(request: Request, tarefas: BackgroundTasks, sessao_factory=Depends(obter_sessao_factory),
+         canal: Canal = Depends(obter_canal), cfg: Settings = Depends(get_settings)):
+    q = request.query_params
+    if "error" in q:
+        return _pagina("Autorização cancelada", "Nada foi conectado. Pode tentar de novo quando quiser.", ok=False)
+    if "code" not in q:
+        return _pagina("Meu Assessor", "O assessor está rodando.")
+
+    with sessao_factory() as s:
+        if not q.get("state") or q.get("state") != _pref(s, "oauth_state"):
+            return _pagina("Link expirado", "Abra de novo o link de conexão que o assessor mandou.", ok=False)
+        try:
+            cred = oauth.salvar_tokens(s, oauth.trocar_codigo(q["code"], _pref(s, "oauth_verifier")))
+        except httpx.HTTPError as e:
+            log.exception("troca do código OAuth falhou")
+            return _pagina("Não deu certo", f"O Google recusou a conexão ({e}). Tente de novo.", ok=False)
+        _pref(s, "oauth_state", "")
+        _pref(s, "oauth_verifier", "")
+        email = cred.conta_email
+
+    tarefas.add_task(_pos_conexao, sessao_factory, canal, cfg)
+    return _pagina("Google Agenda conectada ✅",
+                   f"Conta <b>{email or 'Google'}</b> conectada. Pode fechar esta página e voltar ao WhatsApp.")
+
+
+def _pos_conexao(sessao_factory, canal: Canal, cfg: Settings):
+    """Cria os calendários do assessor (sem duplicar) e pergunta no WhatsApp se pode criar a rotina."""
+    with sessao_factory() as s:
+        try:
+            api = agenda_google(s)
+            servico.garantir_calendarios(s, api)
+            res = agenda.propor_rotina(Contexto(s=s, agenda=api))
+            enviar(s, canal, cfg.grupo_id, "Conectei na sua Google Agenda e criei os calendários do assessor "
+                                           "(ANP, Rotina, Distritais, Visitas, Estudos, Reuniões e Pessoal). 📅\n\n"
+                   + res.resposta)
+        except Exception:  # noqa: BLE001
+            log.exception("pós-conexão Google falhou")
+            enviar(s, canal, cfg.grupo_id, "⚠️ Conectei na Google Agenda, mas deu erro ao criar os calendários. "
+                                           "Já ficou anotado aqui.")
