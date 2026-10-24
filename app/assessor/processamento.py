@@ -14,21 +14,21 @@ from assessor.agentes.coordenador import coordenar
 from assessor.canais.base import Canal, MensagemRecebida
 from assessor.config import Settings
 from assessor.google.calendar import AgendaAPI
+from assessor.google.sheets import PlanilhaAPI
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import CredencialGoogle, ExecucaoAgente, Mensagem
 
-# Session -> cliente da agenda, ou None quando a Google Agenda não está conectada
+# Session -> cliente da agenda/planilha, ou None quando o Google não está conectado
 AgendaFactory = Callable[[Session], AgendaAPI | None]
+PlanilhaFactory = Callable[[Session], PlanilhaAPI | None]
 
 log = logging.getLogger("assessor")
 
 PREFIXO_ROBO = "🤖"
-# Respostas do fluxo n8n legado ("✅ Registrado...", "📊 Hoje...") também não são comandos.
-PREFIXOS_IGNORADOS = (PREFIXO_ROBO, "✅", "📊", "⚠️")
 
 
 def eh_mensagem_de_robo(texto: str) -> bool:
-    return texto.lstrip().startswith(PREFIXOS_IGNORADOS)
+    return texto.lstrip().startswith(PREFIXO_ROBO)
 
 
 def enviar(s: Session, canal: Canal, chat_id: str, texto: str) -> None:
@@ -39,6 +39,14 @@ def enviar(s: Session, canal: Canal, chat_id: str, texto: str) -> None:
     s.commit()
 
 
+def historico_recente(s: Session, antes_de_id: int, limite: int = 6) -> list[tuple[str, str]]:
+    """Últimas mensagens do grupo antes da atual, mais antiga primeiro (contexto para a IA)."""
+    msgs = list(s.scalars(select(Mensagem).where(Mensagem.id < antes_de_id).order_by(Mensagem.id.desc())
+                          .limit(limite)))
+    return [("Pastor" if m.direcao == "entrada" else "Assessor",
+             m.texto.removeprefix(PREFIXO_ROBO).strip()[:300]) for m in reversed(msgs) if m.texto]
+
+
 def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> str:
     entradas = s.scalar(select(func.count()).select_from(Mensagem).where(Mensagem.direcao == "entrada"))
     conta = s.scalar(select(CredencialGoogle.conta_email)) if agenda_ligada else ""
@@ -47,11 +55,11 @@ def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = Fals
             f"• Inteligência: {'ligada' if ia else 'desligada (falta OPENAI_API_KEY)'}\n"
             f"• Google Agenda: {'conectada' + (f' ({conta})' if conta else '') if agenda_ligada else 'não conectada'}\n"
             f"• Mensagens recebidas no histórico: {entradas}\n"
-            "• Etapa atual: 3 — agenda da ANP (PDF)")
+            "• Etapa atual: 3 — agenda da ANP (PDF) + registros")
 
 
 def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg: Settings,
-              agenda_factory: AgendaFactory | None = None) -> str:
+              agenda_factory: AgendaFactory | None = None, planilha_factory: PlanilhaFactory | None = None) -> str:
     msg = canal.interpretar_webhook(corpo)
     if msg is None:
         return "ignorado:evento"
@@ -82,7 +90,10 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
                 execucao.entrada = texto
             api = agenda_factory(s) if agenda_factory else None
             ctx = Contexto(s=s, agenda=api, status=status_sistema(s, ia, api is not None), ia=ia,
-                           avisar=lambda aviso: enviar(s, canal, msg.chat_id, aviso))
+                           avisar=lambda aviso: enviar(s, canal, msg.chat_id, aviso),
+                           planilha=planilha_factory(s) if planilha_factory else None,
+                           mensagem_id=registro.id, origem="audio" if msg.tipo == "audio" else "texto",
+                           historico=historico_recente(s, registro.id), canal=canal)
             res = coordenar(texto, ia, ctx)
             resposta, intencao = res.resposta, res.intencao
         enviar(s, canal, msg.chat_id, resposta)

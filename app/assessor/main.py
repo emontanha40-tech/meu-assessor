@@ -17,10 +17,12 @@ from assessor.canais.evolution import EvolutionCanal
 from assessor.config import Settings, get_settings
 from assessor.db import SessionLocal
 from assessor.google import oauth
+from assessor.agentes import registro
 from assessor.google.calendar import AgendaAPI, GoogleCalendar
+from assessor.google.sheets import GoogleSheets, PlanilhaAPI
 from assessor.ia.provedor import OpenAIProvedor, ProvedorIA
 from assessor.models import Preferencia
-from assessor.processamento import PREFIXO_ROBO, enviar, processar
+from assessor.processamento import enviar, processar
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("assessor")
@@ -50,6 +52,14 @@ def obter_agenda_factory():
     return agenda_google
 
 
+def planilha_google(s: Session) -> PlanilhaAPI | None:
+    return GoogleSheets(lambda: oauth.access_token(s)) if oauth.conectado(s) else None
+
+
+def obter_planilha_factory():
+    return planilha_google
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     sched = agendador.iniciar(SessionLocal, obter_canal, agenda_google)
@@ -74,35 +84,18 @@ async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
                             ia: ProvedorIA | None = Depends(obter_ia),
                             cfg: Settings = Depends(get_settings),
                             sessao_factory=Depends(obter_sessao_factory),
-                            agenda_factory=Depends(obter_agenda_factory)):
+                            agenda_factory=Depends(obter_agenda_factory),
+                            planilha_factory=Depends(obter_planilha_factory)):
     corpo = await request.json()
-    if cfg.n8n_forward_url:
-        tarefas.add_task(_repassar_n8n, cfg.n8n_forward_url, corpo, canal, cfg.grupo_id)
-    tarefas.add_task(_processar, corpo, canal, ia, cfg, sessao_factory, agenda_factory)
+    tarefas.add_task(_processar, corpo, canal, ia, cfg, sessao_factory, agenda_factory, planilha_factory)
     return {"ok": True}  # responde rápido; a Evolution não espera o processamento
 
 
-def _processar(corpo, canal, ia, cfg, sessao_factory, agenda_factory):
+def _processar(corpo, canal, ia, cfg, sessao_factory, agenda_factory, planilha_factory):
     with sessao_factory() as s:
-        resultado = processar(corpo, s, canal, ia, cfg, agenda_factory)
+        resultado = processar(corpo, s, canal, ia, cfg, agenda_factory, planilha_factory)
     if resultado not in ("ignorado:evento", "ignorado:outro_chat"):
         log.info("webhook: %s", resultado)
-
-
-def deve_repassar_n8n(corpo: dict, canal: Canal, grupo_id: str) -> bool:
-    """Só mensagens do grupo autorizado vão ao n8n — e nunca as respostas do próprio robô."""
-    msg = canal.interpretar_webhook(corpo)
-    return (msg is not None and bool(grupo_id) and msg.chat_id == grupo_id
-            and not msg.texto.lstrip().startswith(PREFIXO_ROBO))
-
-
-def _repassar_n8n(url: str, corpo: dict, canal: Canal, grupo_id: str):
-    if not deve_repassar_n8n(corpo, canal, grupo_id):
-        return
-    try:
-        httpx.post(url, json=corpo, timeout=10)
-    except httpx.HTTPError as e:
-        log.warning("repasse ao n8n falhou: %s", e)
 
 
 # ---------------- Google OAuth ----------------
@@ -171,16 +164,39 @@ def raiz(request: Request, tarefas: BackgroundTasks, sessao_factory=Depends(obte
                    f"Conta <b>{email or 'Google'}</b> conectada. Pode fechar esta página e voltar ao WhatsApp.")
 
 
+def verificar_planilha(s: Session, planilha: PlanilhaAPI | None) -> str:
+    """Confere acesso e cabeçalho da planilha e manda o que estiver pendente."""
+    cfg = get_settings()
+    if not cfg.google_planilha_id:
+        return "⚠️ A planilha não está configurada (GOOGLE_PLANILHA_ID)."
+    if planilha is None or not oauth.tem_escopo(s, oauth.ESCOPO_PLANILHAS):
+        return "⚠️ Ainda não tenho permissão na planilha. Na tela do Google, marque também a opção do Planilhas."
+    try:
+        cabecalho = [c.strip().lower() for c in (planilha.ler(cfg.google_planilha_id, "A1:H1") or [[]])[0]]
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 403 and "has not been used" in e.response.text:
+            return "⚠️ A API do Google Planilhas não está ativada no projeto do Google Cloud."
+        return f"⚠️ Não consegui abrir a planilha (erro {e.response.status_code})."
+    esperado = ["data", "hora", "tipo", "descricao", "valor", "categoria", "origem", "transcricao_original"]
+    if cabecalho != esperado:
+        return f"⚠️ A linha 1 da planilha não está como eu espero ({', '.join(esperado)})."
+    aviso = registro.enviar_pendentes(s, planilha)
+    return "Planilha *Meu Assessor* ligada também. 📊" + (f"\n⚠️ {aviso}" if aviso else "")
+
+
 def _pos_conexao(sessao_factory, canal: Canal, cfg: Settings):
-    """Cria os calendários do assessor (sem duplicar) e pergunta no WhatsApp se pode criar a rotina."""
+    """Cria os calendários que faltarem, confere a planilha e, se ainda não houver rotina, propõe criá-la."""
     with sessao_factory() as s:
         try:
             api = agenda_google(s)
             servico.garantir_calendarios(s, api)
-            res = agenda.propor_rotina(Contexto(s=s, agenda=api))
-            enviar(s, canal, cfg.grupo_id, "Conectei na sua Google Agenda e criei os calendários do assessor "
-                                           "(ANP, Rotina, Distritais, Visitas, Estudos, Reuniões e Pessoal). 📅\n\n"
-                   + res.resposta)
+            servico.garantir_rotina(s)
+            proposta = ("\n\n" + agenda.propor_rotina(Contexto(s=s, agenda=api)).resposta
+                        if servico.rotina_pendente(s) else "")
+            enviar(s, canal, cfg.grupo_id, "Conectei na sua Google Agenda, e os calendários do assessor "
+                                           "(ANP, Rotina, Distritais, Visitas, Estudos, Reuniões e Pessoal) "
+                                           "estão prontos. 📅\n" + verificar_planilha(s, planilha_google(s))
+                   + proposta)
         except Exception:  # noqa: BLE001
             log.exception("pós-conexão Google falhou")
             enviar(s, canal, cfg.grupo_id, "⚠️ Conectei na Google Agenda, mas deu erro ao criar os calendários. "

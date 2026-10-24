@@ -15,6 +15,9 @@ SECRET_KEY=
 # Nome do pastor que o assessor atende (ex.: Eduardo)
 PASTOR_NOME=
 
+# ID da planilha Google "Meu Assessor" (parte do link entre /d/ e /edit)
+GOOGLE_PLANILHA_ID=
+
 # Horario do resumo diario no WhatsApp (HH:MM)
 RESUMO_DIARIO_HORA=06:30
 

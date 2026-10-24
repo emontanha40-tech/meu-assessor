@@ -24,6 +24,8 @@ Copie `env-exemplo.txt` para `.env` e preencha. Variáveis principais:
 - `GRUPO_ID`: o grupo do WhatsApp que o robô lê.
 - `OPENAI_API_KEY`: liga a IA e a transcrição de áudio.
 - `PASTOR_NOME`: nome do pastor atendido (ex.: `Eduardo`), usado nas saudações e no resumo diário.
+- `GOOGLE_PLANILHA_ID`: planilha que recebe uma linha por ganho/gasto anotado.
+- `RESUMO_DIARIO_HORA`: hora do resumo e da lista de aniversariantes (padrão 06:30; se o PC estiver dormindo, sai ao acordar, até 14h).
 
 Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 
@@ -34,7 +36,28 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - `conectar agenda`: link para ligar a Google Agenda (abra no PC do assessor)
 - `resumo`: agenda de hoje · `rotina`: ver ou colocar a rotina semanal na agenda
 - "o que tenho amanhã?", "organize minha semana", "marca reunião quinta às 15h" (pede confirmação)
+- "gastei 30 de gasolina", "recebi o salário, 5 mil" (vai pra planilha) · "quanto gastei esse mês?"
+- `aniversariantes` / `aniversariantes da semana` · `enviar 1 2` / `enviar todos` / `pular 2` /
+  `mudar 1: texto` / `usar 3a` — nenhuma felicitação sai sem o comando do pastor
+- PDF da agenda da ANP no grupo · `agenda anp` · `revisar anp` · `validar 12` / `ignorar 13`
 - qualquer pergunta, por texto ou áudio
+
+## Cadastro de membros (ACMS)
+
+Coloque a exportação em `dados/acms/` (pasta fora do Git) e rode dentro do container:
+
+```bash
+docker compose exec app python -m assessor.pastoral.importar_acms /dados/acms/contatos-acms.csv
+```
+
+Sem `--gravar` só mostra os totais. Reimportar atualiza, não duplica e não apaga ninguém.
+Depois, para ligar cada pessoa ao WhatsApp certo (variações do telefone + seus contatos salvos):
+
+```bash
+docker compose exec app python -m assessor.pastoral.contatos
+```
+
+Também mostra a prévia antes; `--gravar` grava. O telefone do ACMS nunca é alterado.
 
 ## Estrutura
 

@@ -1,7 +1,7 @@
 """OAuth 2.0 do Google (cliente "App para computador", redirect em loopback, PKCE).
 
-Escopo mínimo para a Etapa 2: calendar (criar os calendários do assessor e
-gerenciar eventos) + email (identificar a conta conectada).
+Escopos: calendar (calendários do assessor e eventos), spreadsheets (linha na planilha
+"Meu Assessor" a cada registro) e email (identificar a conta conectada).
 """
 import base64
 import hashlib
@@ -19,7 +19,8 @@ from assessor.config import get_settings
 from assessor.models import CredencialGoogle
 from assessor.seguranca import cifrar, decifrar
 
-ESCOPOS = ["openid", "email", "https://www.googleapis.com/auth/calendar"]
+ESCOPO_PLANILHAS = "https://www.googleapis.com/auth/spreadsheets"
+ESCOPOS = ["openid", "email", "https://www.googleapis.com/auth/calendar", ESCOPO_PLANILHAS]
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
@@ -91,6 +92,11 @@ def salvar_tokens(s: Session, tokens: dict) -> CredencialGoogle:
 def conectado(s: Session) -> bool:
     cred = s.scalar(select(CredencialGoogle))
     return bool(cred and cred.refresh_token_enc)
+
+
+def tem_escopo(s: Session, escopo: str) -> bool:
+    cred = s.scalar(select(CredencialGoogle))
+    return bool(cred and escopo in (cred.escopos or "").split())
 
 
 def access_token(s: Session) -> str:

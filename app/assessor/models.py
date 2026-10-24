@@ -4,7 +4,10 @@ Tabelas de agenda/PDF entram na Etapa 2/3 com migrações próprias.
 """
 from datetime import date, datetime, time
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, String, Text, Time, func
+from decimal import Decimal
+
+from sqlalchemy import (JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, Time,
+                        UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from assessor.db import Base
@@ -165,6 +168,29 @@ class EventoAnp(Base):
     google_event_id: Mapped[str] = mapped_column(String(255), default="")
 
 
+# ---------------- Registros do dia a dia (vendas, gastos, ideias, tarefas, clientes) ----------------
+
+class Registro(Base):
+    """Ganho, gasto, ideia ou tarefa anotado no grupo. O banco é a fonte da verdade; a planilha recebe
+    uma cópia e, se falhar, o registro fica 'pendente' e é reenviado depois."""
+
+    __tablename__ = "registro"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    mensagem_id: Mapped[int | None] = mapped_column(ForeignKey("mensagem.id"))
+    data: Mapped[date] = mapped_column(Date, index=True)
+    hora: Mapped[time] = mapped_column(Time)
+    tipo: Mapped[str] = mapped_column(String(16))  # ganho | gasto | ideia | tarefa | outro
+    descricao: Mapped[str] = mapped_column(Text, default="")
+    valor: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0)
+    categoria: Mapped[str] = mapped_column(String(40), default="")  # transporte, salário, dízimo e ofertas…
+    origem: Mapped[str] = mapped_column(String(8), default="texto")  # texto | audio
+    transcricao_original: Mapped[str] = mapped_column(Text, default="")
+    planilha_status: Mapped[str] = mapped_column(String(10), default="pendente")  # pendente | enviado
+    planilha_erro: Mapped[str] = mapped_column(Text, default="")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 # ---------------- Base institucional (PA-001) ----------------
 
 class OrgUnidade(Base):
@@ -212,17 +238,64 @@ class Membro(Base):
     origem: Mapped[str] = mapped_column(String(64), default="")
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                     onupdate=func.now())
+    # Importação do ACMS (Etapa 4). chave = nome normalizado + nascimento: reimportar atualiza, não duplica.
+    chave: Mapped[str | None] = mapped_column(String(220), unique=True, index=True)
+    e_membro: Mapped[bool] = mapped_column(Boolean, default=True)  # False = só oficial (ex.: secretária distrital)
+    celular: Mapped[str] = mapped_column(String(20), default="")
+    outros_telefones: Mapped[str] = mapped_column(String(120), default="")
+    email: Mapped[str] = mapped_column(String(160), default="")
+    whatsapp: Mapped[str] = mapped_column(String(60), default="")
+    classificacao: Mapped[str] = mapped_column(String(40), default="")  # GER: Frequente, Não frequente…
+    sexo: Mapped[str] = mapped_column(String(1), default="")
+    estado_civil: Mapped[str] = mapped_column(String(20), default="")
+    profissao: Mapped[str] = mapped_column(String(120), default="")
+    # WhatsApp confirmado: número como o WhatsApp o registra. Nunca sobrescrito pela importação do ACMS.
+    wa_destino: Mapped[str] = mapped_column(String(32), default="")
+    wa_fonte: Mapped[str] = mapped_column(String(16), default="")  # acms | variacao | contato | escolhido
+
+
+class SugestaoContato(Base):
+    """Contato salvo no WhatsApp do pastor que pode ser desta pessoa; ele escolhe no dia ('usar 2b')."""
+
+    __tablename__ = "sugestao_contato"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int] = mapped_column(ForeignKey("membro.id"), index=True)
+    numero: Mapped[str] = mapped_column(String(32))
+    nome_contato: Mapped[str] = mapped_column(String(160))
+    pontuacao: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="pendente")  # pendente | escolhida | descartada
+
+
+class EnvioAniversario(Base):
+    """Felicitação proposta no grupo; só é enviada à pessoa depois do comando do pastor ('enviar N')."""
+
+    __tablename__ = "envio_aniversario"
+    __table_args__ = (UniqueConstraint("membro_id", "data", name="uq_envio_aniversario_membro_data"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int] = mapped_column(ForeignKey("membro.id"))
+    data: Mapped[date] = mapped_column(Date, index=True)
+    ordem: Mapped[int] = mapped_column(Integer)  # número mostrado na lista do dia
+    texto: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="proposto")  # proposto | enviado | pulado | erro
+    wa_id: Mapped[str] = mapped_column(String(128), default="")
+    erro: Mapped[str] = mapped_column(Text, default="")
+    enviado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Lider(Base):
+    """Cargo de uma pessoa numa igreja (uma linha por cargo)."""
+
     __tablename__ = "lider"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     membro_id: Mapped[int | None] = mapped_column(ForeignKey("membro.id"))
     nome: Mapped[str] = mapped_column(String(160))
     igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"))
-    departamento: Mapped[str] = mapped_column(String(80), default="")
-    cargo: Mapped[str] = mapped_column(String(80), default="")
+    departamento: Mapped[str] = mapped_column(String(120), default="")
+    cargo: Mapped[str] = mapped_column(String(120), default="")
+    origem: Mapped[str] = mapped_column(String(32), default="")  # acms | manual
     inicio: Mapped[date | None] = mapped_column(Date)
     fim: Mapped[date | None] = mapped_column(Date)
     contato_autorizado: Mapped[str] = mapped_column(String(120), default="")

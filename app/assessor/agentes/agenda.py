@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from assessor import confirmacoes
 from assessor.agenda import servico
 from assessor.agenda.rotina_padrao import CALENDARIOS, DIAS
-from assessor.agentes.base import FUSO, Contexto, Resultado, tratamento
+from assessor.agentes.base import FUSO, Contexto, Resultado, calendario_referencia, com_historico, tratamento
 from assessor.ia.provedor import ProvedorIA
 
 # Calendários onde o usuário pode criar pelo WhatsApp. ANP só recebe eventos do PDF oficial;
@@ -13,6 +13,13 @@ CAL_CRIAVEIS = {"reunioes", "visitas", "estudos", "distritais", "pessoal"}
 MAX_DIAS_CONSULTA = 31
 
 PROMPT = """Você interpreta pedidos de agenda de um pastor. Agora é {agora} ({dia}). Fuso America/Sao_Paulo.
+
+Calendário de referência — use estas datas, não calcule dia da semana por conta própria:
+{calendario}
+
+Se a mensagem atual for continuação da conversa ("e amanhã?", "me refiro a hoje", "e na quinta?"),
+use a conversa recente para entender o pedido.
+
 Responda SOMENTE com JSON:
 {{"acao": "consultar|criar|organizar_semana|outro", "inicio": "", "fim": "", "titulo": "", "local": "",
 "calendario": "reunioes|visitas|estudos|distritais|pessoal", "dia_inteiro": false}}
@@ -57,7 +64,9 @@ def texto_resumo_dia(ctx: Contexto) -> str:
 
 def tratar(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
     hoje = ctx.agora.date()
-    r = ia.json_chat(PROMPT.format(agora=ctx.agora.strftime("%Y-%m-%d %H:%M"), dia=DIAS[hoje.weekday()]), texto)
+    sistema = PROMPT.format(agora=ctx.agora.strftime("%Y-%m-%d %H:%M"), dia=DIAS[hoje.weekday()],
+                            calendario=calendario_referencia(ctx.agora))
+    r = ia.json_chat(sistema, com_historico(ctx, texto))
     acao = str(r.get("acao", "outro"))
 
     if acao == "consultar":

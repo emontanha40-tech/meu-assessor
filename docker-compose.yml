@@ -92,15 +92,16 @@ services:
       EVOLUTION_API_KEY: ${EVOLUTION_API_KEY}
       EVOLUTION_INSTANCIA: meu-assessor
       GRUPO_ID: ${GRUPO_ID}
-      N8N_FORWARD_URL: http://n8n:5678/webhook/meu-assessor
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       SECRET_KEY: ${SECRET_KEY}
       RESUMO_DIARIO_HORA: ${RESUMO_DIARIO_HORA:-06:30}
       PASTOR_NOME: ${PASTOR_NOME:-}
+      GOOGLE_PLANILHA_ID: ${GOOGLE_PLANILHA_ID:-}
       TZ: America/Sao_Paulo
     volumes:
       - ./app:/app  # desenvolvimento: código editado no PC vale sem rebuild (reinicie o serviço)
+      - ./dados:/dados:ro  # arquivos de importação (ACMS etc.), fora do Git; só leitura
 
 volumes:
   postgres_data:

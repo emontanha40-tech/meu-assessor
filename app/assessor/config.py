@@ -16,8 +16,6 @@ class Settings(BaseSettings):
     evolution_instancia: str = "meu-assessor"
     grupo_id: str = ""  # único chat que o robô lê; todo o resto é descartado
 
-    # Repasse dos eventos ao n8n (fluxos legados continuam funcionando)
-    n8n_forward_url: str = ""
 
     # IA
     openai_api_key: str = ""
@@ -39,6 +37,8 @@ class Settings(BaseSettings):
     # Google (OAuth "App para computador": redirect em loopback)
     google_client_file: str = "/app/credenciais/google_oauth_client.json"
     google_redirect_uri: str = "http://127.0.0.1:8000/"
+    # Planilha "Meu Assessor" que recebe uma linha por registro (venda, gasto, ideia, tarefa, cliente)
+    google_planilha_id: str = ""
 
     resumo_diario_hora: str = "06:30"
 

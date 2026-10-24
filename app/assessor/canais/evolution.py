@@ -42,6 +42,23 @@ class EvolutionCanal:
         r.raise_for_status()
         return (r.json().get("key") or {}).get("id", "")
 
+    def listar_contatos(self) -> list[tuple[str, str]]:
+        r = httpx.post(f"{self.url}/chat/findContacts/{self.instancia}", headers=self._headers, json={}, timeout=60)
+        r.raise_for_status()
+        # só contatos com número de telefone (os "@lid" não trazem o número)
+        return [(c["remoteJid"].split("@")[0], (c.get("pushName") or "").strip()) for c in r.json()
+                if str(c.get("remoteJid", "")).endswith("@s.whatsapp.net") and (c.get("pushName") or "").strip()]
+
+    def verificar_numeros(self, numeros: list[str]) -> dict[str, str | None]:
+        if not numeros:
+            return {}
+        r = httpx.post(f"{self.url}/chat/whatsappNumbers/{self.instancia}", headers=self._headers,
+                       json={"numbers": numeros}, timeout=30)
+        r.raise_for_status()
+        # a resposta vem na mesma ordem; o jid traz o número como está registrado (ex.: sem o 9 extra)
+        return {n: (x.get("jid", "").split("@")[0] or n) if x.get("exists") else None
+                for n, x in zip(numeros, r.json())}
+
     def baixar_midia_base64(self, msg: MensagemRecebida) -> str:
         r = httpx.post(f"{self.url}/chat/getBase64FromMediaMessage/{self.instancia}", headers=self._headers,
                        json={"message": msg.bruto, "convertToMp4": False}, timeout=60)

@@ -158,7 +158,6 @@ ATUALIZACOES = {
     "IA-003": ("Testado", "pytest: sim cria, não cancela, expira em 30 min, segundo 'sim' não duplica"),
     "AG-001": ("Testado", "OK 24/10 — conta real conectada; tokens cifrados"),
     "AG-002": ("Testado", "OK 24/10 — 7 calendários criados no Google; pytest garante não duplicar"),
-    "W-009": ("Testado", "Repasse restrito ao grupo autorizado (corrigido 24/10, pytest)"),
     "AG-003": ("Implementado", "pytest: consulta por período, ignora calendários de terceiros"),
     "AG-004": ("Implementado", "Criar com confirmação (pytest). Editar/cancelar: próxima iteração"),
     "AG-005": ("Testado", "pytest: sobreposição detectada; dia inteiro/livre não contam; nada é resolvido sozinho"),
@@ -178,8 +177,12 @@ ATUALIZACOES = {
     "W-008": ("Implementado", "Interface Canal + EvolutionCanal"),
     "IA-001": ("Implementado", "pytest roteamento + módulos não construídos não inventam dados; real aguarda chave"),
     "IA-002": ("Em andamento", "OpenAI implementado; Anthropic previsto"),
-    "PA-001": ("Implementado", "Tabelas org_unidade, igreja, membro, lider"),
-    "TE-001": ("Testado", "52 testes passando no container"),
+    "PA-001": ("Testado", "24/10: 7 igrejas, 291 pessoas (290 membros + secretária distrital), 261 cargos"),
+    "PA-002": ("Testado", "Importador ACMS (CSV ;) com prévia; real: 291/261 gravados; Excel/Sheets genérico depois"),
+    "PA-003": ("Testado", "Chave nome+nascimento; reimportação = 0 novas/291 iguais; ausentes só reportados"),
+    "TE-001": ("Testado", "97 testes passando no container"),
+    "FI-001": ("Implementado", "Ganhos/gastos pessoais com categoria (texto ou áudio), banco + planilha; IA real 5/5"),
+    "W-009": ("Implementado", "Repasse ao n8n REMOVIDO (24/10): o robô registra direto"),
 }
 
 AGENTES = [
@@ -338,6 +341,22 @@ DECISOES = [
     (date(2026, 10, 24), "Evento com início e sem término no PDF = duração zero no Google", "Não inventar horários"),
     (date(2026, 10, 24), "No 'sim' só entram eventos de confiança alta; demais via validar/ignorar", "Revisão humana"),
     (date(2026, 10, 24), "Repasse ao n8n restrito ao grupo autorizado", "Privacidade (LGPD)"),
+    (date(2026, 10, 24), "n8n fora do caminho: o próprio robô registra no banco e na planilha", "Decisão do usuário"),
+    (date(2026, 10, 24), "Foco em finanças pessoais: ganho (salário etc.) e gasto com categoria; sem vendas/clientes",
+     "Decisão do usuário"),
+    (date(2026, 10, 24), "Resumo das 06:30 traz o dia anterior + acumulado do mês", "Decisão do usuário"),
+    (date(2026, 10, 24), "Planilha via OAuth do usuário (escopo spreadsheets); conta de serviço excluída",
+     "Decisão do usuário"),
+    (date(2026, 10, 24), "Cadastro ACMS importado (291 pessoas, 261 cargos); reimportação idempotente", "Decisão do usuário"),
+    (date(2026, 10, 24), "Aniversários: proposta diária no grupo; envio a cada pessoa só com 'enviar N' do pastor",
+     "Decisão do usuário — primeiro envio a terceiros"),
+    (date(2026, 10, 24), "Felicitação sai sem o prefixo 🤖, com pausa de 4–9 s entre envios", "Técnica: parecer mensagem pessoal"),
+    (date(2026, 10, 24), "Resumo e aniversários recuperam após suspensão do PC (até 14h, 1x/dia)", "Técnica"),
+    (date(2026, 10, 24), "WhatsApp confirmado guardado à parte (wa_destino); ACMS nunca sobrescrito", "Decisão do usuário"),
+    (date(2026, 10, 24), "Contato do pastor liga sozinho só com nome único e claro; dúvida = escolha no dia ('usar 2b')",
+     "Decisão do usuário"),
+    (date(2026, 10, 24), "Resultado: 231/291 com WhatsApp (173 ACMS, 50 outros telefones, 8 contatos); 5 a escolher",
+     "Conferência real"),
 ]
 
 # --------------------------------------------------------------------------

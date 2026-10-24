@@ -102,14 +102,16 @@ def test_eco_da_resposta_do_robo_nao_gera_loop(s, cfg):
     assert len(canal.enviadas) == 1
 
 
-def test_respostas_do_n8n_sao_ignoradas(s, cfg):
-    assert processar(evento("✅ Registrado (venda): bolo"), s, CanalFake(), IAFake(), cfg) == "ignorado:robo"
+def test_so_o_prefixo_do_robo_e_ignorado(s, cfg):
+    # sem o n8n, uma mensagem do usuário que comece com ✅ é uma mensagem normal
+    assert processar(evento("✅ terminei o sermão", wa_id="OK1"), s, CanalFake(), IAFake(), cfg) == "respondido:conversa"
+    assert processar(evento("🤖 qualquer", wa_id="OK2"), s, CanalFake(), IAFake(), cfg) == "ignorado:robo"
 
 
 def test_modulo_nao_construido_nao_inventa_dados(s, cfg):
     canal = CanalFake()
-    r = processar(evento("quanto gastei este mês?"), s, canal, IAFake(intencao="financas"), cfg)
-    assert r == "respondido:financas"
+    r = processar(evento("preciso emitir uma nota fiscal"), s, canal, IAFake(intencao="fiscal"), cfg)
+    assert r == "respondido:fiscal"
     assert "Etapa 6" in canal.enviadas[0][1] and "não está ativo" in canal.enviadas[0][1]
 
 
