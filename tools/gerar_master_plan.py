@@ -180,7 +180,7 @@ ATUALIZACOES = {
     "PA-001": ("Testado", "24/10: 7 igrejas, 291 pessoas (290 membros + secretária distrital), 261 cargos"),
     "PA-002": ("Testado", "Importador ACMS (CSV ;) com prévia; real: 291/261 gravados; Excel/Sheets genérico depois"),
     "PA-003": ("Testado", "Chave nome+nascimento; reimportação = 0 novas/291 iguais; ausentes só reportados"),
-    "TE-001": ("Testado", "97 testes passando no container"),
+    "TE-001": ("Testado", "123 testes passando no container"),
     "FI-001": ("Implementado", "Ganhos/gastos pessoais com categoria (texto ou áudio), banco + planilha; IA real 5/5"),
     "W-009": ("Implementado", "Repasse ao n8n REMOVIDO (24/10): o robô registra direto"),
 }
@@ -357,6 +357,13 @@ DECISOES = [
      "Decisão do usuário"),
     (date(2026, 10, 24), "Resultado: 231/291 com WhatsApp (173 ACMS, 50 outros telefones, 8 contatos); 5 a escolher",
      "Conferência real"),
+    (date(2026, 10, 24), "Consultas de membros: IA só monta o pedido com valores exatos do banco; consulta é código, "
+     "só leitura", "Técnica: sem nomes ou números inventados"),
+    (date(2026, 10, 24), "Comandos em linguagem livre/áudio com ESTADO ATUAL no prompt; envio a terceiros vindo de "
+     "frase livre sempre pede confirmação", "Decisão do usuário + segurança (transcrição pode errar nome)"),
+    (date(2026, 10, 24), "'Treino' = instruções ensinadas pelo pastor guardadas e enviadas em toda conversa "
+     "(sem treinar modelo com dados pessoais)", "Fase 15 do comando mestre"),
+    (date(2026, 10, 24), "Temperatura 0 na classificação: mesma frase, mesmo resultado", "Técnica"),
 ]
 
 # --------------------------------------------------------------------------

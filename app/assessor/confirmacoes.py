@@ -7,8 +7,12 @@ from sqlalchemy.orm import Session
 
 from assessor.models import ConfirmacaoPendente
 
-SIM = {"sim", "s", "confirmo", "confirma", "pode", "pode sim", "ok", "isso", "claro", "manda", "pode criar", "beleza"}
-NAO = {"não", "nao", "n", "cancela", "cancelar", "deixa", "esquece", "não precisa", "nao precisa"}
+SIM = {"sim", "s", "confirmo", "confirma", "pode", "pode sim", "ok", "isso", "claro", "manda", "pode criar", "beleza",
+       "sim pode", "pode mandar", "manda ver", "pode fazer", "isso mesmo", "com certeza", "positivo", "tá bom",
+       "ta bom", "ok pode", "pode enviar", "pode marcar", "sim por favor", "sim pode mandar", "fechado", "bora"}
+NAO = {"não", "nao", "n", "cancela", "cancelar", "deixa", "esquece", "não precisa", "nao precisa", "não manda",
+       "nao manda", "cancela isso", "deixa pra lá", "deixa pra la", "negativo", "não obrigado", "nao obrigado",
+       "agora não", "agora nao"}
 
 
 def _utc(dt: datetime) -> datetime:
@@ -17,7 +21,10 @@ def _utc(dt: datetime) -> datetime:
 
 
 def classificar_resposta(texto: str) -> str | None:
-    t = re.sub(r"[!.?,]+$", "", texto.strip().lower()).strip()
+    t = texto.strip().lower()
+    t = re.sub(r"^(meu\s+)?assessor[\s,:!.-]*", "", t)  # vocativo comum no áudio
+    t = re.sub(r"[!.?,;…]+", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
     if t in SIM:
         return "sim"
     if t in NAO:

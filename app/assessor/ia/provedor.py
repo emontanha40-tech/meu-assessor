@@ -39,7 +39,7 @@ class OpenAIProvedor:
     def json_chat(self, sistema: str, usuario: str) -> dict:
         r = httpx.post(f"{self.URL}/chat/completions", headers=self._headers, timeout=60, json={
             "model": self.modelo,
-            "temperature": 0.2,
+            "temperature": 0,  # classificar e extrair do mesmo jeito sempre; a mesma frase dá o mesmo resultado
             "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": usuario}],
         })

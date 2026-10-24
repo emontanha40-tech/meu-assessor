@@ -116,7 +116,7 @@ def test_no_aniversario_mostra_opcoes_e_usar_liga_e_permite_enviar(s):
     lista = coordenar("aniversariantes", None, Contexto(s=s, agora=HOJE, canal=canal)).resposta
     maria = next(e for e in s.scalars(select(EnvioAniversario)) if e.status == "escolher")
     assert f"*{maria.ordem}. Maria Silva*" in lista
-    assert "a) Maria Silva Igreja — (43) 8888-0004" in lista and "b) Maria Silva Santos — (43) 7777-0000" in lista
+    assert "a) Maria Silva Igreja — (43) 98888-0004" in lista and "b) Maria Silva Santos — (43) 97777-0000" in lista
     assert f"usar {maria.ordem}a" in lista
     assert "Zeca Ninguém" in lista and "não tem WhatsApp" in lista
 
