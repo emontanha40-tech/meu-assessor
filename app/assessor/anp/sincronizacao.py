@@ -9,8 +9,12 @@ from assessor.google.calendar import AgendaAPI
 from assessor.models import AgendaFonte, Documento, EventoAnp
 
 
+ORIGEM_TEXTO = {"anp": "Agenda oficial ANP", "itinerario": "Meu itinerário"}
+
+
 def corpo_evento(ev: EventoAnp, fonte: AgendaFonte, nome_pdf: str) -> dict:
-    descricao = [f"Agenda oficial ANP — {nome_pdf or 'PDF'} (versão {fonte.versao}, página {ev.pagina})."]
+    origem = ORIGEM_TEXTO.get(fonte.tipo, "Agenda")
+    descricao = [f"{origem} — {nome_pdf or 'PDF'} (versão {fonte.versao}, página {ev.pagina})."]
     if ev.departamento:
         descricao.append(f"Departamento: {ev.departamento}.")
     if ev.hora_inicio and not ev.hora_fim:
@@ -18,7 +22,7 @@ def corpo_evento(ev: EventoAnp, fonte: AgendaFonte, nome_pdf: str) -> dict:
     if ev.duvida:
         descricao.append(f"Observação da leitura: {ev.duvida}")
     corpo = {"summary": ev.titulo, "description": "\n".join(descricao),
-             "extendedProperties": {"private": {"origem": "anp", "chave": ev.chave}}}
+             "extendedProperties": {"private": {"origem": fonte.tipo, "chave": ev.chave}}}
     if ev.local:
         corpo["location"] = ev.local
     ultimo_dia = ev.data_fim or ev.data_inicio
@@ -66,8 +70,9 @@ def sincronizar(s: Session, api: AgendaAPI, calendario_id: str, eventos: list[Ev
     return cont
 
 
-def ultima_fonte(s: Session, exceto_id: int | None = None) -> AgendaFonte | None:
-    q = select(AgendaFonte).where(AgendaFonte.status == "processada").order_by(AgendaFonte.versao.desc())
+def ultima_fonte(s: Session, exceto_id: int | None = None, tipo: str = "anp") -> AgendaFonte | None:
+    q = (select(AgendaFonte).where(AgendaFonte.status == "processada", AgendaFonte.tipo == tipo)
+         .order_by(AgendaFonte.versao.desc()))
     if exceto_id is not None:
         q = q.where(AgendaFonte.id != exceto_id)
     return s.scalar(q)

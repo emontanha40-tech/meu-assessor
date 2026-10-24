@@ -38,6 +38,8 @@ class AgendaFake:
         out = []
         for e in self.eventos.get(cid, []):
             ini = datetime.fromisoformat(e["start"]["dateTime"]) if "dateTime" in e["start"] else None
+            if ini is not None and ini.tzinfo is None:  # evento criado pelo robô: horário local + timeZone
+                ini = ini.replace(tzinfo=FUSO)
             if ini is None or inicio <= ini < fim:
                 out.append(e)
         return out

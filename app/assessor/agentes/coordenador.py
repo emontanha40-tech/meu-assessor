@@ -6,12 +6,13 @@ nunca com uma simulação de funcionalidade.
 import re
 
 from assessor import confirmacoes
+from assessor.agenda import pausas
 from assessor.agentes import agenda, comandos, institucional, membros, registro, resumo
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
 from assessor.ia.provedor import ProvedorIA
 from assessor.pastoral import aniversarios
 
-EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES}
+EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES, **pausas.EXECUTORES}
 
 # intenção -> (nome amigável, etapa do roadmap em que o agente entra; None = ativo)
 AGENTES: dict[str, tuple[str, str | None]] = {
@@ -100,10 +101,14 @@ AJUDA = (
     "👥 *Membros*\n"
     "• \"telefone da Keila\" / \"anciãos de Sertaneja\" / \"diretor de jovens de Uraí\"\n"
     "• \"quantos frequentes em Uraí?\" / \"quem está a resgatar em Congonhas?\" / \"como estão as igrejas?\"\n\n"
-    "🏛️ *Agenda da ANP*\n"
-    "• me manda o *PDF* da agenda aqui no grupo — eu leio e te mostro antes de colocar na agenda\n"
-    "• *agenda anp* — próximos eventos da Associação\n"
-    "• *revisar anp* — eventos que precisam da sua conferência\n\n"
+    "🗂️ *Agendas por categoria*\n"
+    "• *itinerário pastoral* — seus atendimentos nas igrejas locais\n"
+    "• *agenda da associação* — agenda anual da ANP e da secretaria\n"
+    "• *calendário de eventos* — atividades anuais da Associação e do distrito\n"
+    "• *rotina* — sua rotina semanal, pessoal e particular\n"
+    "• *pausar rotina* — eu acho férias e viagens e pauso a rotina nesses dias (ou \"pausa de 10 a 12/11\")\n"
+    "• me manda o *PDF* (itinerário ou calendário de eventos) — eu leio, cruzo com o Google e te mostro antes\n"
+    "• *revisar* — eventos dos PDFs que precisam da sua conferência\n\n"
     "• *status* — ver se está tudo funcionando\n\n"
     "🗣️ Pode falar do seu jeito, por texto ou áudio — os comandos acima são só exemplos.\n"
     "Quer me ensinar? \"*aprenda:* quando eu disser manda bala, é pra enviar todas\". "
@@ -133,11 +138,19 @@ ATALHOS = {
     "resumo": {"resumo", "resumo do dia", "resumo de hoje", "agenda de hoje"},
     "rotina": {"rotina", "minha rotina", "configurar rotina", "rotina semanal"},
     "revisar_anp": {"revisar anp", "revisar agenda anp", "revisar agenda da anp", "revisar"},
-    "agenda_anp": {"agenda anp", "agenda da anp", "agenda da associação", "agenda da associacao", "eventos da anp"},
+    "agenda_anp": {"agenda anp", "agenda da anp", "agenda da associação", "agenda da associacao",
+                   "agenda da secretaria", "secretaria"},
+    "calendario_eventos": {"calendário de eventos", "calendario de eventos", "eventos da anp", "eventos do ano",
+                           "calendário anual", "calendario anual", "eventos anuais"},
+    "meu_itinerario": {"meu itinerário", "meu itinerario", "itinerário", "itinerario", "meu roteiro",
+                       "itinerário pastoral", "itinerario pastoral"},
     "aniversariantes": {"aniversariantes", "aniversarios", "aniversários", "aniversariantes de hoje"},
     "aniversariantes_semana": {"aniversariantes da semana", "aniversarios da semana", "aniversários da semana"},
+    "pausar_rotina": {"pausar rotina", "pausar a rotina", "pausa na rotina", "pausar minha rotina"},
+    "pausas_rotina": {"pausas da rotina", "minhas pausas", "pausas", "pausas na rotina"},
 }
-PRECISA_BANCO = {"revisar_anp", "agenda_anp", "aniversariantes", "aniversariantes_semana"}
+PRECISA_BANCO = {"revisar_anp", "agenda_anp", "calendario_eventos", "meu_itinerario", "aniversariantes",
+                 "aniversariantes_semana", "pausar_rotina", "pausas_rotina"}
 
 
 def _atalho(nome: str, ctx: Contexto) -> Resultado:
@@ -160,7 +173,15 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
     if nome == "revisar_anp":
         return institucional.revisar(ctx)
     if nome == "agenda_anp":
-        return institucional.listar(ctx)
+        return institucional.listar_associacao(ctx)
+    if nome == "calendario_eventos":
+        return institucional.listar(ctx, "anp")
+    if nome == "meu_itinerario":
+        return institucional.listar(ctx, "itinerario")
+    if nome == "pausar_rotina":
+        return pausas.adaptar_agora(ctx)
+    if nome == "pausas_rotina":
+        return Resultado("rotina", pausas.listar(ctx), "agenda")
     if nome == "aniversariantes":
         return Resultado("aniversarios", aniversarios.propor(ctx.s, ctx.agora.date(), ctx.canal)
                          or "Ninguém faz aniversário hoje. 🙂", "pastoral")
@@ -171,6 +192,9 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
     if isinstance(ctx, str):
         ctx = Contexto(status=ctx)
     t = comandos.normalizar(texto)
+    # um PDF esperando o tipo vem antes dos atalhos: "itinerário" aqui é resposta, não consulta
+    if ctx.s is not None and (pdf := _resposta_tipo_pdf(texto, ctx)) is not None:
+        return pdf
     for nome, frases in ATALHOS.items():
         if t in frases:
             return _atalho(nome, ctx)
@@ -232,9 +256,26 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
                                "Assim que ligar, eu cuido disso pra você — por enquanto prefiro não chutar.")
 
 
+def _resposta_tipo_pdf(texto: str, ctx: Contexto, tipo: str | None = None) -> Resultado | None:
+    """Com um PDF esperando, 'anp'/'itinerário' (ou frase com isso) diz o tipo e começa a leitura."""
+    pend = confirmacoes.pendente(ctx.s, ctx.agora)
+    if pend is None or pend.acao != "processar_pdf":
+        return None
+    tipo = tipo or institucional.tipo_da_resposta(texto)
+    if tipo is None:
+        if confirmacoes.classificar_resposta(texto) == "sim":
+            return Resultado("documento", "Beleza! Só me diz: é o *calendário de eventos* ou o *itinerário pastoral*?")
+        return None  # "não" e outras mensagens seguem o caminho normal
+    pend.payload = {**pend.payload, "tipo": tipo}
+    return _resolver_confirmacao(pend, "sim", ctx)
+
+
 def _executar_comando(r: dict, ctx: Contexto, texto: str = "") -> Resultado:
     """Comando entendido de frase livre/áudio. Números são conferidos contra o que existe de fato."""
     c = str(r.get("comando") or "")
+    if c == "pausar_rotina" and ctx.s is not None and (ini := comandos.data_de(r.get("inicio"))) is not None:
+        fim = comandos.data_de(r.get("fim")) or ini  # com datas é pausa direta; sem datas cai no atalho (proposta)
+        return Resultado("rotina", pausas.pausar(ctx, ini, fim, str(r.get("motivo") or "")), "agenda")
     if c in ATALHOS:
         return _atalho(c, ctx)
     if c == "esclarecer" or c not in comandos.COMANDOS:
@@ -265,6 +306,11 @@ def _executar_comando(r: dict, ctx: Contexto, texto: str = "") -> Resultado:
         if not nums or not novo:
             return Resultado("aniversarios", "Pra mudar o texto, me diz de quem é e o texto novo.")
         return Resultado("aniversarios", aniversarios.mudar(ctx.s, hoje, nums[0], novo), "pastoral")
+    if c == "retomar_rotina":
+        return Resultado("rotina", pausas.remover(ctx, nums), "agenda")
+    if c in ("pdf_anp", "pdf_itinerario"):
+        tipo = "anp" if c == "pdf_anp" else "itinerario"
+        return _resposta_tipo_pdf(texto, ctx, tipo) or Resultado("documento", "Não tem nenhum PDF esperando agora.")
     if c == "validar_anp":
         return institucional.validar(ctx, "validar todos" if r.get("todos") else f"validar {lista}")
     if c == "ignorar_anp":

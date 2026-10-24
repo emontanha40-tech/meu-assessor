@@ -65,6 +65,25 @@ def enviar_resumo_diario(sessao_factory, canal, agenda_factory, agora: datetime 
     return "enviado" if texto is not None else "pulado:nada_a_resumir"
 
 
+CHAVE_PAUSAS = "pausas_automaticas_em"
+
+
+def atualizar_pausas(sessao_factory, agenda_factory, agora: datetime | None = None) -> str:
+    """Uma vez por dia: a rotina se adapta ao itinerário e aos calendários (pausas automáticas)."""
+    from assessor.agenda import pausas  # import tardio: evita ciclo
+
+    agora = agora or datetime.now(FUSO)
+    with sessao_factory() as s:
+        if _ja_feito_hoje(s, CHAVE_PAUSAS, agora):
+            return "pulado:ja_atualizado"
+        api = agenda_factory(s)
+        if api is None:
+            return "pulado:agenda_desconectada"
+        novas = pausas.atualizar_automaticas(Contexto(s=s, agenda=api, agora=agora))
+        _marcar_feito(s, CHAVE_PAUSAS, agora)
+    return f"atualizado:{len(novas)}"
+
+
 def propor_aniversarios(sessao_factory, canal, agora: datetime | None = None) -> str:
     """Manda ao GRUPO a lista do dia com as felicitações prontas. Não envia nada aos aniversariantes."""
     from assessor.processamento import enviar  # evita import circular
@@ -89,7 +108,9 @@ def iniciar(sessao_factory, canal_factory, agenda_factory) -> BackgroundSchedule
     sched = BackgroundScheduler(timezone=FUSO)
 
     def job():
-        for nome, tarefa in (("resumo diário", lambda: enviar_resumo_diario(sessao_factory, canal_factory(),
+        # pausas primeiro: o resumo da manhã já sai com a rotina adaptada ao itinerário
+        for nome, tarefa in (("pausas da rotina", lambda: atualizar_pausas(sessao_factory, agenda_factory)),
+                             ("resumo diário", lambda: enviar_resumo_diario(sessao_factory, canal_factory(),
                                                                             agenda_factory)),
                              ("aniversários", lambda: propor_aniversarios(sessao_factory, canal_factory()))):
             try:

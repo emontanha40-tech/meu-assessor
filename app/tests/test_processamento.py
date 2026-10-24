@@ -154,7 +154,7 @@ def test_pdf_recebido_e_guardado_e_pergunta_antes_de_ler(s, cfg, tmp_path, monke
     canal = CanalFake()
     msg = {"documentMessage": {"fileName": "agenda-anp-2026.pdf", "mimetype": "application/pdf"}}
     assert processar(evento(wa_id="DOC", message=msg), s, canal, IAFake(), cfg) == "respondido:documento"
-    assert "É a agenda oficial da ANP?" in canal.enviadas[0][1]
+    assert "É o *calendário de eventos da ANP* ou o seu *itinerário pastoral*?" in canal.enviadas[0][1]
     assert len(list((tmp_path / "documentos").iterdir())) == 1
 
 

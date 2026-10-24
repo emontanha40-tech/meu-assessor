@@ -132,6 +132,20 @@ def test_interpretacao_nao_inventa_e_normaliza():
     assert evs[3].data_fim is None and evs[3].confianca == "media"
 
 
+def test_pagina_que_a_ia_nao_le_e_pulada_e_avisada():
+    p = [extracao.Pagina(1, "", b"x"), extracao.Pagina(2, "", b"y"), extracao.Pagina(3, "", b"z")]
+
+    class IA:
+        respostas = [{"eventos": [V1[0]]}, {"_falha": "refusal"}, {"eventos": [V1[1]]}]
+
+        def json_chat_imagens(self, *a):
+            return self.respostas.pop(0)
+
+    falhas = []
+    evs = extracao.extrair_eventos(p, IA(), 2026, falhas=falhas)
+    assert [e.titulo for e in evs] == ["Congresso de Jovens", "Concílio Pastoral"] and falhas == [2]
+
+
 def test_mesmo_evento_em_duas_paginas_fica_a_leitura_mais_confiavel():
     p = [extracao.Pagina(1, "", b"x"), extracao.Pagina(2, "", b"y")]
 
@@ -148,9 +162,9 @@ def test_mesmo_evento_em_duas_paginas_fica_a_leitura_mais_confiavel():
 # ---------------- fluxo completo ----------------
 
 def processar_v1(s, api, avisos=None):
-    assert "É a agenda oficial da ANP?" in enviar_pdf(s, pdf_simples(["AGENDA 2026"])).resposta
+    assert "É o *calendário de eventos da ANP* ou o seu *itinerário pastoral*?" in enviar_pdf(s, pdf_simples(["AGENDA 2026"])).resposta
     ia = IAExtracao(V1)
-    r = coordenar("sim", None, ctx(s, api, ia, avisos))
+    r = coordenar("anp", None, ctx(s, api, ia, avisos))
     return r, ia
 
 
@@ -160,7 +174,8 @@ def test_pdf_so_e_lido_depois_do_sim_e_nada_vai_para_agenda_antes_do_segundo_sim
     assert avisos and "Lendo o PDF" in avisos[0]
     assert "AGENDA 2026" in ia.chamadas[0][0] and ia.chamadas[0][1][:2] == b"\xff\xd8"
     assert "encontrei *3 eventos* de 2026" in r.resposta
-    assert "✅ 2 com leitura confiável" in r.resposta and "🔎 1 pra você revisar" in r.resposta
+    assert "✅ 2 novos com leitura confiável" in r.resposta and "🔎 1 pra você revisar" in r.resposta
+    assert "📅 0 já estão no seu Google" in r.resposta
     assert "Reunião de Tesoureiros — horário pouco legível" in r.resposta
     assert api.criados == []  # nada no Google ainda
 
@@ -212,7 +227,7 @@ def test_nova_versao_atualiza_alterados_e_nao_cancela_ausentes(s, api):
           dict(V1[1], data_inicio="2026-11-27"),  # concílio mudou de data
           {"titulo": "Batismo da Primavera", "data_inicio": "2026-12-05", "confianca": "alta"}]  # novo
     enviar_pdf(s, pdf_simples(["AGENDA 2026 - REVISADA"]), "Agenda ANP 2026 v2.pdf")
-    r = coordenar("sim", None, ctx(s, api, IAExtracao(v2)))
+    r = coordenar("é a agenda da associação", None, ctx(s, api, IAExtracao(v2)))
     assert "Comparando com a versão 1: *1 novos*, *1 alterados*, 1 iguais" in r.resposta
     assert "Concílio Pastoral: 20/11 08:00 → 27/11 08:00" in r.resposta
     assert "Reunião de Tesoureiros" in r.resposta and "*Não cancelei nada*" in r.resposta
@@ -229,13 +244,17 @@ def test_nova_versao_atualiza_alterados_e_nao_cancela_ausentes(s, api):
 def test_agenda_anp_lista_proximos_eventos(s, api):
     processar_v1(s, api)
     coordenar("sim", None, ctx(s, api))
-    r = coordenar("agenda anp", None, ctx(s, api)).resposta
+    r = coordenar("calendário de eventos", None, ctx(s, api)).resposta
+    assert r.startswith("*Calendário de eventos — ANP e distrito — próximos 60 dias*")
+    assert r.count("Congresso de Jovens") == 1  # PDF e Google juntos, sem repetir
     assert "13/11–15/11 Congresso de Jovens @ Maringá" in r
-    assert "25/11 19:00 Reunião de Tesoureiros 🔎" in r
+    assert "25/11 19:00 Reunião de Tesoureiros 🔎" in r  # vem do PDF, ainda não está no calendário
+    assert r.index("Congresso") < r.index("Concílio") < r.index("Tesoureiros")  # tudo em ordem de data
 
 
 def test_sem_pdf_ainda(s, api):
-    assert "me manda o pdf" in coordenar("agenda anp", None, ctx(s, api)).resposta.lower()
+    sem_google = Contexto(s=s, agenda=None, agora=AGORA)
+    assert "me manda o pdf" in coordenar("calendário de eventos", None, sem_google).resposta.lower()
 
 
 def test_validacao_com_agenda_desconectada_guarda_para_depois(s, api):

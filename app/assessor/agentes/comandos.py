@@ -6,11 +6,12 @@ vindo de frase livre sempre pede confirmação — a transcrição de áudio pod
 """
 import re
 import unicodedata
+from datetime import date
 
 from sqlalchemy import select
 
 from assessor import confirmacoes
-from assessor.agentes.base import Contexto, Resultado
+from assessor.agentes.base import Contexto, Resultado, calendario_referencia
 from assessor.models import EnvioAniversario, Membro, Preferencia
 from assessor.pastoral import aniversarios
 
@@ -18,22 +19,35 @@ MAX_INSTRUCOES = 30
 PREFIXO_INSTRUCAO = "instrucao:"
 
 COMANDOS = ("enviar", "pular", "usar", "mudar", "validar_anp", "ignorar_anp", "revisar_anp", "agenda_anp",
+            "meu_itinerario", "calendario_eventos", "pdf_anp", "pdf_itinerario",
+            "pausar_rotina", "pausas_rotina", "retomar_rotina",
             "aniversariantes", "aniversariantes_semana", "resumo", "rotina", "status", "ajuda", "conectar_agenda",
             "confirmar", "cancelar", "listar_instrucoes", "esquecer_instrucao", "esclarecer")
 
 INSTRUCOES_PROMPT = """
 Se o pastor pedir uma AÇÃO (por texto ou áudio, com qualquer palavra), use intencao = "comando" e preencha:
 {"intencao": "comando", "comando": "<um de: enviar, pular, usar, mudar, validar_anp, ignorar_anp, revisar_anp,
-agenda_anp, aniversariantes, aniversariantes_semana, resumo, rotina, status, ajuda, conectar_agenda, confirmar,
-cancelar, listar_instrucoes, esquecer_instrucao, esclarecer>", "numeros": [], "todos": false, "letra": "",
+agenda_anp, calendario_eventos, meu_itinerario, pdf_anp, pdf_itinerario, aniversariantes, aniversariantes_semana,
+resumo, rotina, pausar_rotina, pausas_rotina, retomar_rotina,
+status, ajuda, conectar_agenda, confirmar, cancelar, listar_instrucoes, esquecer_instrucao, esclarecer>",
+"numeros": [], "todos": false, "letra": "", "inicio": "", "fim": "", "motivo": "",
 "texto_novo": "", "resposta": ""}
+Pausas da rotina: "pausa a rotina de 10 a 12/11, viagem a Maringá" → pausar_rotina com inicio/fim AAAA-MM-DD
+(use o CALENDÁRIO DE REFERÊNCIA) e motivo; "pausar a rotina" sem datas → pausar_rotina sem datas (eu procuro
+férias e viagens); "quais pausas tenho?" → pausas_rotina; "tira a pausa 2"/"volta a rotina da pausa 2" →
+retomar_rotina [2].
 Exemplos: "pode mandar pra Sandra" → enviar [número da Sandra]; "manda pros dois"/"pode mandar" → enviar com
 todos=true; "não manda pra ela" → pular; "o contato certo é o segundo" → usar com letra "b"; "troca o texto da
 Sandra para ..." → mudar com texto_novo; "pode colocar os eventos da ANP" → validar_anp todos=true; "descarta o
 13" → ignorar_anp; "me manda o resumo"/"como tá meu dia" → resumo; "quem faz aniversário hoje?" →
 aniversariantes; "e na semana?" → aniversariantes_semana; "tá funcionando?" → status; "o que você sabe fazer?" →
 ajuda; "pode sim"/"manda ver"/"confirmo" com confirmação pendente → confirmar; "deixa"/"esquece" → cancelar;
-"o que você aprendeu?" → listar_instrucoes; "esquece a instrução 2" → esquecer_instrucao [2].
+"o que você aprendeu?" → listar_instrucoes; "esquece a instrução 2" → esquecer_instrucao [2];
+AS 4 CATEGORIAS DO PASTOR: itinerário pastoral (atendimentos dele nas igrejas locais) → meu_itinerario;
+agenda da associação (agenda anual da ANP e da secretaria) → agenda_anp; calendário de eventos (atividades
+anuais da Associação e do distrito) → calendario_eventos; rotina semanal (pessoal e particular) → rotina.
+Com um PDF esperando: "é o calendário de eventos"/"é da associação" → pdf_anp; "é o itinerário" → pdf_itinerario. (Agenda de uma categoria num período específico — "rotina da semana", "ANP em novembro" — é
+intencao agenda, não comando.)
 Use o ESTADO ATUAL para transformar nomes em números: quando o pastor citar alguém, "numeros" é OBRIGATÓRIO
 (procure o nome na lista de aniversariantes). Nunca use número que não está no estado.
 Se não der para saber de quem ele fala, use comando "esclarecer" e escreva a pergunta em "resposta".
@@ -61,7 +75,10 @@ def _descrever_confirmacao(p) -> str:
     desc = {"criar_evento": lambda d: f"marcar na agenda: {d.get('resumo', '')}",
             "criar_rotina": lambda d: "colocar a rotina semanal na Google Agenda",
             "processar_pdf_anp": lambda d: "ler o PDF da agenda da ANP",
+            "processar_pdf": lambda d: "ler o PDF recebido (perguntei se é a agenda da ANP ou o itinerário)",
             "sincronizar_anp": lambda d: "colocar os eventos confiáveis da ANP no calendário",
+            "sincronizar_pdf": lambda d: "colocar os eventos novos e confiáveis do PDF no calendário",
+            "pausar_rotina": lambda d: f"pausar a rotina em {len(d.get('periodos', []))} período(s) fora",
             "enviar_aniversarios": lambda d: f"enviar felicitações para {d.get('nomes', '')}"}
     return desc.get(p.acao, lambda d: p.acao)(p.payload or {})
 
@@ -88,8 +105,13 @@ def estado_atual(ctx: Contexto) -> str:
     from assessor.agentes import institucional  # import tardio: evita ciclo
     if pend := institucional._pendentes(s)[:15]:
         linhas.append("- Eventos da ANP para revisar: " + "; ".join(f"#{e.id} {e.titulo}" for e in pend))
+    from assessor.agenda import pausas  # import tardio: evita ciclo
+    if lista := pausas.pausas(s, hoje):
+        linhas.append("- Pausas da rotina: " + "; ".join(f"{n}={p.inicio:%d/%m}–{p.fim:%d/%m} {p.motivo}"
+                                                          for n, p in enumerate(lista, start=1)))
     if len(linhas) == 1:
         linhas.append("- nada pendente")
+    linhas.append("\nCALENDÁRIO DE REFERÊNCIA:\n" + calendario_referencia(ctx.agora, dias=60))
     if ins := instrucoes(s):
         linhas.append("\nINSTRUÇÕES QUE O PASTOR ENSINOU (siga sempre):")
         linhas += [f"{i}. {texto}" for i, texto in enumerate(ins, start=1)]
@@ -158,6 +180,13 @@ def numeros_por_nome(ctx: Contexto, texto: str, so_escolher: bool = False) -> li
     if not achados and so_escolher and len(props) == 1:
         achados = [props[0].ordem]
     return achados
+
+
+def data_de(v) -> date | None:
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
 
 
 def _numeros(r: dict) -> list[int]:

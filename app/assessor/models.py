@@ -112,6 +112,20 @@ class RotinaItem(Base):
     google_event_id: Mapped[str] = mapped_column(String(255), default="")
 
 
+class PausaRotina(Base):
+    """Período em que a rotina semanal não vale (férias, viagem, evento fora). Só afeta as respostas do assessor;
+    o Google não é alterado."""
+
+    __tablename__ = "pausa_rotina"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inicio: Mapped[date] = mapped_column(Date, index=True)
+    fim: Mapped[date] = mapped_column(Date)  # inclusive
+    motivo: Mapped[str] = mapped_column(String(160), default="")
+    origem: Mapped[str] = mapped_column(String(16), default="pastor")  # pastor | sugerida
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 # ---------------- Documentos e agenda ANP (Etapa 3) ----------------
 
 class Documento(Base):
@@ -134,6 +148,7 @@ class AgendaFonte(Base):
     __tablename__ = "agenda_fonte"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(16), default="anp", server_default="anp")  # anp | itinerario
     documento_id: Mapped[int] = mapped_column(ForeignKey("documento.id"))
     versao: Mapped[int] = mapped_column(Integer)
     paginas: Mapped[int] = mapped_column(Integer, default=0)
@@ -163,9 +178,13 @@ class EventoAnp(Base):
     duvida: Mapped[str] = mapped_column(Text, default="")
     mudanca: Mapped[str] = mapped_column(String(12), default="novo")  # novo | alterado | igual
     anterior_id: Mapped[int | None] = mapped_column(ForeignKey("evento_anp.id"))
-    # extraido → validado → sincronizado; ou ignorado
+    # extraido → validado → sincronizado; ou ignorado; ou ja_no_google (já existe noutro calendário: não duplica)
     status: Mapped[str] = mapped_column(String(16), default="extraido")
     google_event_id: Mapped[str] = mapped_column(String(255), default="")
+    ja_no_google: Mapped[str] = mapped_column(String(160), default="", server_default="")  # nome do calendário
+    conflito: Mapped[str] = mapped_column(String(255), default="", server_default="")  # compromisso que bate
+    # o mesmo evento em outra data noutro calendário (ex.: secretaria da ANP). Só aviso: as duas datas ficam.
+    outra_data: Mapped[str] = mapped_column(String(255), default="", server_default="")
 
 
 # ---------------- Registros do dia a dia (vendas, gastos, ideias, tarefas, clientes) ----------------

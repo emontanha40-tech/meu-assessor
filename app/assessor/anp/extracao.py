@@ -41,13 +41,15 @@ class EventoLido:
         return normalizar_titulo(self.titulo)
 
 
-def ler_pdf(conteudo: bytes, resolucao: int = 110) -> list[Pagina]:
+def ler_pdf(conteudo: bytes, resolucao: int = 150) -> list[Pagina]:
     import pdfplumber  # import tardio: só o processamento de PDF precisa
 
     paginas = []
     with pdfplumber.open(io.BytesIO(conteudo)) as pdf:
         for i, p in enumerate(pdf.pages[:MAX_PAGINAS], start=1):
-            texto = p.extract_text() or ""
+            # layout=True mantém as colunas: num calendário em grade, cada nome fica embaixo do seu dia
+            texto = (p.extract_text(layout=True) or "").replace("(cid:127)", "•")
+            texto = "\n".join(l.rstrip() for l in texto.splitlines() if l.strip())
             for tabela in p.extract_tables() or []:
                 texto += "\n[TABELA]\n" + "\n".join(" | ".join(c or "" for c in linha) for linha in tabela)
             buf = io.BytesIO()
@@ -83,7 +85,18 @@ Regras obrigatórias:
 - confianca: alta = tudo legível e claro; media = algum campo duvidoso; baixa = data ou título incertos.
   Sempre que não for alta, explique em "duvida" o que está incerto.
 - Se o ano não estiver na página, use o ano de referência e marque confianca no máximo media.
-- Página sem eventos (capa, índice, avisos): {{"eventos": []}}."""
+- Página sem eventos (capa, índice, avisos): {{"eventos": []}}.
+
+Calendário mensal em GRADE (colunas DOMINGO…SÁBADO): o texto extraído mantém as colunas — o que está
+embaixo de um número pertence àquele dia (mesma coluna). Use a imagem para confirmar.
+- Percorra TODAS as semanas e TODOS os dias; cada dia que tiver algo escrito vira evento(s). Não pule nenhum.
+- Se num dia houver um nome de igreja/lugar E uma atividade com horário (ex.: "Santa Mariana" e
+  "15h30 • Comissão de Nomeações"), são DOIS eventos: um sem horário para a igreja/lugar e outro com o horário
+  para a atividade (título = a atividade, local = a igreja do mesmo dia).
+- Evento de vários dias marcado em sequência (ex.: "Escola de Evangelismo" repetido de 25 a 31) é UM evento
+  com data_inicio e data_fim.
+- Se a página escrever o período completo (ex.: "Férias pastorais: 15/12/2026 a 03/01/2027"), use essas datas,
+  mesmo que o fim caia no mês ou ano seguinte."""
 
 
 def _data(v) -> date | None:
@@ -125,13 +138,31 @@ def interpretar_resposta(r: dict, pagina: int) -> list[EventoLido]:
     return eventos
 
 
-def extrair_eventos(paginas: list[Pagina], ia: ProvedorIA, ano: int | None) -> list[EventoLido]:
+PROMPT_ITINERARIO = PROMPT.replace(
+    "Você extrai eventos de UMA página da agenda oficial da Associação Norte Paranaense (ANP)\n"
+    "da Igreja Adventista do Sétimo Dia.",
+    "Você extrai compromissos de UMA página do ITINERÁRIO pessoal de um pastor adventista (viagens, pregações,\n"
+    "semanas de oração, batismos, reuniões, programações em igrejas, com local quando houver).",
+).replace("Departamento só se estiver escrito (ex.: Jovens, Ministério da Mulher, Desbravadores, Tesouraria).",
+          "Departamento: o tipo de compromisso, só se estiver escrito (ex.: Pregação, Viagem, Semana de Oração).") + """
+- No itinerário, um dia que só tem o nome de uma igreja é a igreja onde o pastor estará: título
+  "Culto em <igreja>" (ou "Santa Ceia em <igreja>" se estiver escrito Santa Ceia), local = a igreja, sem horário."""
+PROMPTS = {"anp": PROMPT, "itinerario": PROMPT_ITINERARIO}
+
+
+def extrair_eventos(paginas: list[Pagina], ia: ProvedorIA, ano: int | None, tipo: str = "anp",
+                    falhas: list[int] | None = None) -> list[EventoLido]:
+    """Lê página por página. Uma página que a IA não consegue ler entra em `falhas` e as outras seguem."""
     ano_txt = str(ano) if ano else "não identificado (marque confianca baixa se a página não disser o ano)"
     vistos: dict[tuple, EventoLido] = {}
     ordem = {"alta": 0, "media": 1, "baixa": 2}
     for p in paginas:
-        r = ia.json_chat_imagens(PROMPT.format(ano=ano_txt), f"Página {p.numero}. Texto extraído:\n{p.texto[:12000]}",
-                                 [p.imagem_jpeg])
+        r = ia.json_chat_imagens(PROMPTS[tipo].format(ano=ano_txt),
+                                 f"Página {p.numero}. Texto extraído:\n{p.texto[:12000]}", [p.imagem_jpeg])
+        if "_falha" in r:
+            if falhas is not None:
+                falhas.append(p.numero)
+            continue
         for e in interpretar_resposta(r, p.numero):
             k = (e.chave, e.data_inicio)
             if k not in vistos or ordem[e.confianca] < ordem[vistos[k].confianca]:

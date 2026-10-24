@@ -7,14 +7,17 @@ não informado) e podem ser ajustados; itens condicionais ("quando programados",
 from datetime import time
 
 CALENDARIOS: dict[str, str] = {
-    "anp": "ANP — Agenda Oficial",
+    "anp": "Calendário de Eventos ANP",  # atividades anuais da Associação e do distrito (PDF anual)
     "rotina": "Rotina Pastoral Semanal",
     "distritais": "Compromissos Distritais",
     "visitas": "Visitas Pastorais",
     "estudos": "Estudos Bíblicos",
     "reunioes": "Reuniões e Comissões",
     "pessoal": "Agenda Pessoal e Familiar",
+    "itinerario": "Itinerário Pastoral",  # atendimentos do pastor nas igrejas locais (PDF do itinerário)
 }
+# Nomes usados antes: o calendário é renomeado no Google, sem perder os eventos.
+NOMES_ANTIGOS = {"anp": ("ANP — Agenda Oficial",), "itinerario": ("Meu Itinerário",)}
 
 SEG, TER, QUA, QUI, SEX, SAB, DOM = range(7)
 DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]

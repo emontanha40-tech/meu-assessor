@@ -43,6 +43,9 @@ class GoogleCalendar:
     def criar_calendario(self, nome: str, fuso: str) -> dict:
         return self._req("POST", "/calendars", json={"summary": nome, "timeZone": fuso})
 
+    def renomear_calendario(self, calendario_id: str, nome: str) -> dict:
+        return self._req("PATCH", f"/calendars/{_quote(calendario_id)}", json={"summary": nome})
+
     def listar_eventos(self, calendario_id: str, inicio: datetime, fim: datetime) -> list[dict]:
         itens, pagina = [], None
         while True:

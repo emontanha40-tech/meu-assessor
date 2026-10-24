@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 
 from assessor import confirmacoes
-from assessor.agenda import servico
+from assessor.agenda import pausas, servico
 from assessor.agenda.rotina_padrao import CALENDARIOS, DIAS
 from assessor.agentes.base import FUSO, Contexto, Resultado, calendario_referencia, com_historico, tratamento
 from assessor.ia.provedor import ProvedorIA
@@ -22,11 +22,20 @@ use a conversa recente para entender o pedido.
 
 Responda SOMENTE com JSON:
 {{"acao": "consultar|criar|organizar_semana|outro", "inicio": "", "fim": "", "titulo": "", "local": "",
-"calendario": "reunioes|visitas|estudos|distritais|pessoal", "dia_inteiro": false}}
+"calendario": "reunioes|visitas|estudos|distritais|pessoal", "categoria": "", "dia_inteiro": false}}
 
 Regras:
 - consultar: inicio e fim são DATAS AAAA-MM-DD do período pedido (fim inclusive).
   "hoje" = hoje; "amanhã" = amanhã; "esta semana" = hoje até o domingo; "próxima semana" = segunda a domingo seguintes.
+  "este mês" = hoje até o fim do mês; um mês citado ("novembro") = mês inteiro.
+- categoria (só em consultar): vazio = tudo. itinerario (itinerário pastoral: atendimentos nas igrejas locais),
+  associacao (agenda anual da ANP e da secretaria), eventos (calendário de eventos: atividades anuais da
+  Associação e do distrito), anp (associação + eventos juntos), rotina (rotina semanal, pessoal e particular),
+  visitas, estudos, reunioes, pessoal (família), distritais. Ex.: "o que tem da ANP em novembro?" → anp.
+  Se o pastor usar a palavra da categoria, preencha SEMPRE: "rotina" → rotina; "ANP" → anp;
+  "associação"/"secretaria" → associacao; "calendário de eventos" → eventos; "itinerário" → itinerario;
+  "visitas" → visitas; "família" → pessoal.
+  "Minha agenda", "o que tenho" (sem citar categoria) → categoria vazia.
 - organizar_semana: pedidos como "organize minha semana"; inicio = hoje, fim = domingo desta semana.
 - criar: inicio e fim em AAAA-MM-DDTHH:MM. Se não disser a duração, fim = inicio + 1 hora.
   Se não disser o horário, coloque só a data em inicio (AAAA-MM-DD) e deixe fim vazio. Nunca invente horário.
@@ -47,19 +56,56 @@ def _inicio_dia(d: date) -> datetime:
     return datetime.combine(d, datetime.min.time(), FUSO)
 
 
-def consultar(ctx: Contexto, inicio: date, fim: date, titulo: str = "") -> str:
+NOMES_CATEGORIA = {"anp": "ANP (associação + eventos)", "associacao": "Agenda da Associação",
+                   "eventos": "Calendário de eventos", "itinerario": "Itinerário pastoral",
+                   "rotina": "Rotina semanal", "visitas": "Visitas",
+                   "estudos": "Estudos bíblicos", "reunioes": "Reuniões e comissões", "pessoal": "Pessoal e família",
+                   "distritais": "Compromissos distritais"}
+
+
+_PALAVRAS_CATEGORIA = [("rotina", "rotina"), ("itinerario", "itinerario"), ("secretaria", "associacao"),
+                       ("associacao", "associacao"), ("anp", "anp"),
+                       ("visita", "visitas"), ("estudo", "estudos"), ("reuni", "reunioes"), ("comiss", "reunioes"),
+                       ("familia", "pessoal"), ("distrit", "distritais")]
+
+
+def categoria_por_palavra(texto: str) -> str | None:
+    """Garantia caso a IA não marque: a palavra da categoria na pergunta define o filtro."""
+    t = servico._norm(texto)
+    return next((cat for palavra, cat in _PALAVRAS_CATEGORIA if palavra in t.split() or
+                 any(p.startswith(palavra) for p in t.split())), None)
+
+
+def _com_pausas(ctx: Contexto, eventos, inicio: date, fim: date):
+    """A rotina se adapta ao itinerário: some nos dias fora e o culto mostra a igreja do dia."""
+    if ctx.s is None:
+        return eventos, {}
+    return pausas.adaptar(ctx.s, eventos, inicio, fim)
+
+
+def consultar(ctx: Contexto, inicio: date, fim: date, titulo: str = "", categoria: str | None = None) -> str:
     fim = min(max(fim, inicio), inicio + timedelta(MAX_DIAS_CONSULTA - 1))
-    eventos = servico.eventos_periodo(ctx.agenda, _inicio_dia(inicio), _inicio_dia(fim + timedelta(1)))
-    corpo = servico.formatar(eventos, inicio, fim)
+    categoria = categoria if categoria in servico.CATEGORIAS else None
+    eventos = servico.eventos_periodo(ctx.agenda, _inicio_dia(inicio), _inicio_dia(fim + timedelta(1)), categoria)
+    eventos, avisos = _com_pausas(ctx, eventos, inicio, fim)
+    if categoria:
+        titulo = titulo or f"*{NOMES_CATEGORIA[categoria]}*"
+        if not eventos and not avisos:
+            return f"{titulo}\n\nNada nesse período."
+        # numa categoria só, os dias vazios não interessam
+        blocos = [b for b in servico.formatar(eventos, inicio, fim, avisos).split("\n\n") if "nada marcado" not in b]
+        return f"{titulo}\n\n" + "\n\n".join(blocos)
+    corpo = servico.formatar(eventos, inicio, fim, avisos)
     return f"{titulo}\n\n{corpo}" if titulo else corpo
 
 
 def texto_resumo_dia(ctx: Contexto) -> str:
     hoje = ctx.agora.date()
     eventos = servico.eventos_periodo(ctx.agenda, _inicio_dia(hoje), _inicio_dia(hoje + timedelta(1)))
-    if not eventos:
+    eventos, avisos = _com_pausas(ctx, eventos, hoje, hoje)
+    if not eventos and not avisos:
         return f"Bom dia, {tratamento()}! ☀️ Hoje ({servico.nome_dia(hoje).lower()}) a agenda está livre."
-    return f"Bom dia, {tratamento()}! ☀️ Sua agenda de hoje:\n\n{servico.formatar(eventos, hoje, hoje)}"
+    return f"Bom dia, {tratamento()}! ☀️ Sua agenda de hoje:\n\n{servico.formatar(eventos, hoje, hoje, avisos)}"
 
 
 def tratar(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
@@ -71,7 +117,8 @@ def tratar(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
 
     if acao == "consultar":
         ini = _data(r.get("inicio"), hoje)
-        return Resultado("agenda", consultar(ctx, ini, _data(r.get("fim"), ini)), "agenda")
+        categoria = r.get("categoria") or categoria_por_palavra(texto)
+        return Resultado("agenda", consultar(ctx, ini, _data(r.get("fim"), ini), categoria=categoria), "agenda")
     if acao == "organizar_semana":
         fim = hoje + timedelta(6 - hoje.weekday())
         return Resultado("agenda", consultar(ctx, hoje, _data(r.get("fim"), fim), "Sua semana:"), "agenda")

@@ -163,6 +163,7 @@ ATUALIZACOES = {
     "AG-005": ("Testado", "pytest: sobreposição detectada; dia inteiro/livre não contam; nada é resolvido sozinho"),
     "AG-006": ("Testado", "OK 24/10 — 19 eventos recorrentes criados no Google após 'sim'; 3 condicionais não fixados"),
     "AG-007": ("Testado", "Conflito ter/qui sinalizado na proposta e nas consultas; mantido sem alteração"),
+    "AG-008": ("Testado", "Pausas automáticas pelo itinerário (3 períodos reais) + manuais; culto com a igreja do dia"),
     "AU-001": ("Implementado", "APScheduler 06:30 (RESUMO_DIARIO_HORA); comando 'resumo' testado"),
     "SE-002": ("Testado", "Tokens OAuth cifrados com Fernet (pytest)"),
     "W-006": ("Implementado", "PDF recebido, guardado por hash (original intocado); outros tipos avisados"),
@@ -180,7 +181,7 @@ ATUALIZACOES = {
     "PA-001": ("Testado", "24/10: 7 igrejas, 291 pessoas (290 membros + secretária distrital), 261 cargos"),
     "PA-002": ("Testado", "Importador ACMS (CSV ;) com prévia; real: 291/261 gravados; Excel/Sheets genérico depois"),
     "PA-003": ("Testado", "Chave nome+nascimento; reimportação = 0 novas/291 iguais; ausentes só reportados"),
-    "TE-001": ("Testado", "123 testes passando no container"),
+    "TE-001": ("Testado", "148 testes passando no container"),
     "FI-001": ("Implementado", "Ganhos/gastos pessoais com categoria (texto ou áudio), banco + planilha; IA real 5/5"),
     "W-009": ("Implementado", "Repasse ao n8n REMOVIDO (24/10): o robô registra direto"),
 }
@@ -364,6 +365,17 @@ DECISOES = [
     (date(2026, 10, 24), "'Treino' = instruções ensinadas pelo pastor guardadas e enviadas em toda conversa "
      "(sem treinar modelo com dados pessoais)", "Fase 15 do comando mestre"),
     (date(2026, 10, 24), "Temperatura 0 na classificação: mesma frase, mesmo resultado", "Técnica"),
+    (date(2026, 10, 24), "4 categorias: itinerário pastoral (igrejas locais), agenda da associação (ANP/secretaria), "
+     "calendário de eventos (atividades anuais ANP e distrito), rotina semanal (pessoal)", "Decisão do usuário"),
+    (date(2026, 10, 24), "PDF cruzado com todos os calendários: o que já existe não é duplicado; choques avisados; "
+     "comparação por palavras próprias (igreja, 'Nomeações') e não por 'culto' genérico", "Técnica"),
+    (date(2026, 10, 24), "Calendários em grade: texto com colunas preservadas + regra visita × comissão separadas",
+     "Técnica: 23 → 40 eventos corretos no itinerário"),
+    (date(2026, 10, 24), "Gravados: itinerário 5 novos (35 já existiam); eventos ANP 32 novos (99 já na secretaria, "
+     "13 repetições do PDF tiradas)", "Autorizado pelo pastor"),
+    (date(2026, 10, 24), "Datas diferentes entre PDF e secretaria: manter as duas e só avisar", "Decisão do usuário"),
+    (date(2026, 10, 24), "Itinerário é a base: rotina pausa sozinha nos períodos fora e o culto ganha a igreja do dia "
+     "(refeito 1x/dia e a cada itinerário novo; Google não é alterado)", "Decisão do usuário (AG-008)"),
 ]
 
 # --------------------------------------------------------------------------
