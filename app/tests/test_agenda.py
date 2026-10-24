@@ -89,6 +89,17 @@ def test_consulta_amanha_lista_eventos_e_ignora_calendarios_de_terceiros(s, api)
     assert "Feriado X" not in r.resposta
 
 
+def test_mesmo_evento_em_varios_calendarios_aparece_uma_vez(api):
+    api.calendarios.append({"id": "igreja", "summary": "Igreja", "accessRole": "writer"})
+    dup = ev("Escola de Evangelismo", "2026-10-28T08:00:00-03:00", "2026-10-28T17:00:00-03:00")
+    api.eventos["primary"] = [dup]
+    api.eventos["igreja"] = [dict(dup)]
+    inicio = datetime(2026, 10, 28, tzinfo=FUSO)
+    eventos = servico.eventos_periodo(api, inicio, inicio + timedelta(1))
+    assert [e.titulo for e in eventos] == ["Escola de Evangelismo"]
+    assert servico.conflitos(eventos) == []  # não é conflito consigo mesmo
+
+
 def test_dia_sem_compromissos_diz_nada_marcado(s, api):
     ia = IAFake({"intencao": "agenda"}, {"acao": "consultar", "inicio": "2026-10-29", "fim": "2026-10-29"})
     assert "nada marcado" in coordenar("e quinta?", ia, ctx(s, api)).resposta

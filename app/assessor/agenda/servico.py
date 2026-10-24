@@ -46,15 +46,17 @@ def _calendario_visivel(cal: dict) -> bool:
 
 
 def eventos_periodo(api: AgendaAPI, inicio: datetime, fim: datetime) -> list[Evento]:
-    eventos = []
+    """Eventos de todos os calendários visíveis. O mesmo evento presente em vários calendários
+    (convites e agendas compartilhadas) aparece uma vez só."""
+    unicos: dict[tuple, Evento] = {}
     for cal in api.listar_calendarios():
         if not _calendario_visivel(cal):
             continue
         nome = cal.get("summaryOverride") or cal.get("summary", "")
         for item in api.listar_eventos(cal["id"], inicio, fim):
             if (e := _evento(item, nome)) is not None:
-                eventos.append(e)
-    return sorted(eventos, key=lambda e: (e.inicio, e.fim, e.titulo))
+                unicos.setdefault((e.titulo.strip().lower(), e.inicio, e.fim, e.dia_inteiro), e)
+    return sorted(unicos.values(), key=lambda e: (e.inicio, e.fim, e.titulo))
 
 
 def conflitos(eventos: list[Evento]) -> list[tuple[Evento, Evento]]:
