@@ -1,5 +1,7 @@
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -29,3 +31,5 @@ class Contexto:
     agenda: AgendaAPI | None = None  # None = Google Agenda ainda não conectada
     agora: datetime = field(default_factory=lambda: datetime.now(FUSO))
     status: str = ""
+    ia: Any = None  # ProvedorIA, para executores de confirmação que precisam de IA
+    avisar: Callable[[str], None] | None = None  # mensagem intermediária ("lendo o PDF…")

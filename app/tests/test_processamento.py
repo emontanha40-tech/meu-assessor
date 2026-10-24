@@ -146,11 +146,21 @@ def test_audio_e_transcrito_e_roteado(s, cfg):
     assert entrada.tipo == "audio" and entrada.texto == "quais compromissos tenho amanhã"
 
 
-def test_documento_recebido_e_avisado_honestamente(s, cfg):
+def test_pdf_recebido_e_guardado_e_pergunta_antes_de_ler(s, cfg, tmp_path, monkeypatch):
+    from assessor.agentes import institucional
+    monkeypatch.setattr(institucional, "get_settings", lambda: Settings(dados_dir=str(tmp_path)))
     canal = CanalFake()
-    msg = {"documentMessage": {"fileName": "agenda.pdf", "caption": ""}}
+    msg = {"documentMessage": {"fileName": "agenda-anp-2026.pdf", "mimetype": "application/pdf"}}
     assert processar(evento(wa_id="DOC", message=msg), s, canal, IAFake(), cfg) == "respondido:documento"
-    assert "Etapa 3" in canal.enviadas[0][1]
+    assert "É a agenda oficial da ANP?" in canal.enviadas[0][1]
+    assert len(list((tmp_path / "documentos").iterdir())) == 1
+
+
+def test_documento_que_nao_e_pdf(s, cfg):
+    canal = CanalFake()
+    msg = {"documentMessage": {"fileName": "planilha.xlsx", "mimetype": "application/vnd.ms-excel"}}
+    processar(evento(wa_id="XLS", message=msg), s, canal, IAFake(), cfg)
+    assert "só leio PDF" in canal.enviadas[0][1]
 
 
 def test_falha_da_ia_vira_registro_e_aviso(s, cfg):

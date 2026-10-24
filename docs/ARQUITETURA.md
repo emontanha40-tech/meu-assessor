@@ -47,13 +47,27 @@ Tudo roda no `docker compose`: `postgres`, `redis`, `evolution`, `n8n`, `app`.
 - **Resumo diário:** APScheduler dentro do app, `RESUMO_DIARIO_HORA` (padrão 06:30). Se o PC estiver dormindo
   no horário, o resumo ainda é enviado em até 2 horas.
 
+## Agenda oficial da ANP por PDF (Etapa 3)
+
+1. Um PDF chega no grupo. Ele é guardado em `app/dados/documentos/<sha256>.pdf`, sem nenhuma alteração,
+   e é registrado em `documento`. O robô pergunta se é a agenda da ANP (`processar_pdf_anp`).
+2. Depois do "sim", para cada página (até 40): o `pdfplumber` extrai texto e tabelas, a página vira imagem JPEG,
+   e os dois vão para a IA de visão (`OPENAI_MODEL_DOCUMENTOS`, padrão `gpt-4o`). O prompt proíbe inventar:
+   campo ausente fica `null`, e cada evento traz confiança (alta, média ou baixa) e uma dúvida, quando houver.
+3. Os eventos vão para `evento_anp` (versão em `agenda_fonte`) e são comparados com a versão anterior
+   (`anp/versoes.py`): novo, alterado ou igual. Os ausentes só são **reportados**.
+4. O robô manda um resumo. Um segundo "sim" (`sincronizar_anp`) valida os eventos de confiança alta,
+   e também os iguais que já tinham sido aprovados antes, e os envia ao calendário "ANP — Agenda Oficial".
+   Um evento alterado atualiza (PATCH) o mesmo evento no Google. Nada é apagado.
+5. Os eventos incertos esperam revisão: `revisar anp`, `validar 12 15`, `validar todos`, `ignorar 13`.
+
 ## Agentes
 
 | Intenção | Agente | Etapa |
 |---|---|---|
 | conversa, status, ajuda | Coordenador | 1 ✅ |
 | agenda | Agenda Inteligente | 2 ✅ (aguarda conectar a conta) |
-| institucional | Agenda ANP (PDF) | 3 |
+| institucional | Agenda ANP (PDF) | 3 ✅ |
 | pastoral | Gestão Pastoral | 4 |
 | indicadores, tarefas | Indicadores / Tarefas | 5 |
 | financas, documentos, fiscal | Finanças / Documentos / Fiscal | 6 |

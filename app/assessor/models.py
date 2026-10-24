@@ -109,6 +109,62 @@ class RotinaItem(Base):
     google_event_id: Mapped[str] = mapped_column(String(255), default="")
 
 
+# ---------------- Documentos e agenda ANP (Etapa 3) ----------------
+
+class Documento(Base):
+    """Arquivo recebido. O original nunca é alterado; hash evita guardar o mesmo arquivo duas vezes."""
+
+    __tablename__ = "documento"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(255), default="")
+    mimetype: Mapped[str] = mapped_column(String(120), default="")
+    sha256: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    caminho: Mapped[str] = mapped_column(String(500))
+    origem: Mapped[str] = mapped_column(String(32), default="whatsapp")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AgendaFonte(Base):
+    """Uma versão do PDF da agenda oficial da ANP."""
+
+    __tablename__ = "agenda_fonte"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    documento_id: Mapped[int] = mapped_column(ForeignKey("documento.id"))
+    versao: Mapped[int] = mapped_column(Integer)
+    paginas: Mapped[int] = mapped_column(Integer, default=0)
+    ano_referencia: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="processando")  # processando | processada | erro
+    erro: Mapped[str] = mapped_column(Text, default="")
+    processado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EventoAnp(Base):
+    """Evento extraído do PDF. Só vai para o calendário 'ANP — Agenda Oficial' depois de validado."""
+
+    __tablename__ = "evento_anp"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fonte_id: Mapped[int] = mapped_column(ForeignKey("agenda_fonte.id"), index=True)
+    chave: Mapped[str] = mapped_column(String(200), index=True)  # título normalizado
+    titulo: Mapped[str] = mapped_column(String(255))
+    data_inicio: Mapped[date] = mapped_column(Date)
+    data_fim: Mapped[date | None] = mapped_column(Date)
+    hora_inicio: Mapped[time | None] = mapped_column(Time)
+    hora_fim: Mapped[time | None] = mapped_column(Time)
+    local: Mapped[str] = mapped_column(String(255), default="")
+    departamento: Mapped[str] = mapped_column(String(120), default="")
+    pagina: Mapped[int] = mapped_column(Integer)
+    confianca: Mapped[str] = mapped_column(String(8), default="media")  # alta | media | baixa
+    duvida: Mapped[str] = mapped_column(Text, default="")
+    mudanca: Mapped[str] = mapped_column(String(12), default="novo")  # novo | alterado | igual
+    anterior_id: Mapped[int | None] = mapped_column(ForeignKey("evento_anp.id"))
+    # extraido → validado → sincronizado; ou ignorado
+    status: Mapped[str] = mapped_column(String(16), default="extraido")
+    google_event_id: Mapped[str] = mapped_column(String(255), default="")
+
+
 # ---------------- Base institucional (PA-001) ----------------
 
 class OrgUnidade(Base):

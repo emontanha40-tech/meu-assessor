@@ -14,6 +14,8 @@ class MensagemRecebida:
     tipo: str  # texto | audio | documento | outro
     texto: str = ""
     bruto: dict = field(default_factory=dict)  # key + message originais, para baixar mídia
+    nome_arquivo: str = ""
+    mimetype: str = ""
 
 
 class Canal(Protocol):

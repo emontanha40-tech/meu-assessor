@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from assessor.agentes import institucional
 from assessor.agentes.base import Contexto
 from assessor.agentes.coordenador import coordenar
 from assessor.canais.base import Canal, MensagemRecebida
@@ -46,7 +47,7 @@ def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = Fals
             f"• Inteligência: {'ligada' if ia else 'desligada (falta OPENAI_API_KEY)'}\n"
             f"• Google Agenda: {'conectada' + (f' ({conta})' if conta else '') if agenda_ligada else 'não conectada'}\n"
             f"• Mensagens recebidas no histórico: {entradas}\n"
-            "• Etapa atual: 2 — agenda")
+            "• Etapa atual: 3 — agenda da ANP (PDF)")
 
 
 def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg: Settings,
@@ -69,15 +70,19 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
 
     execucao = ExecucaoAgente(mensagem_id=registro.id, agente="coordenador", entrada=msg.texto)
     try:
-        texto = _texto_da_mensagem(msg, canal, ia)
-        if texto is None:
+        if msg.tipo == "documento":
+            registro.texto = msg.nome_arquivo or msg.texto
+            res = institucional.receber_documento(s, canal, msg, Contexto().agora)
+            resposta, intencao = res.resposta, res.intencao
+        elif (texto := _texto_da_mensagem(msg, canal, ia)) is None:
             resposta, intencao = _resposta_sem_texto(msg, ia)
         else:
             if msg.tipo == "audio":
                 registro.texto = texto
                 execucao.entrada = texto
             api = agenda_factory(s) if agenda_factory else None
-            ctx = Contexto(s=s, agenda=api, status=status_sistema(s, ia, api is not None))
+            ctx = Contexto(s=s, agenda=api, status=status_sistema(s, ia, api is not None), ia=ia,
+                           avisar=lambda aviso: enviar(s, canal, msg.chat_id, aviso))
             res = coordenar(texto, ia, ctx)
             resposta, intencao = res.resposta, res.intencao
         enviar(s, canal, msg.chat_id, resposta)
@@ -112,7 +117,4 @@ def _resposta_sem_texto(msg: MensagemRecebida, ia: ProvedorIA | None) -> tuple[s
         if ia is None:
             return "Recebi seu áudio, mas pra ouvir ele eu preciso da OPENAI_API_KEY no arquivo .env.", "sem_ia"
         return "Não consegui entender o áudio. Pode mandar de novo ou escrever?", "audio_vazio"
-    if msg.tipo == "documento":
-        return ("Recebi o documento! Ler PDFs (como a agenda da ANP) entra na *Etapa 3*, "
-                "então por enquanto ainda não consigo abrir ele."), "documento"
     return "Por enquanto eu entendo só texto e áudio.", "nao_suportado"

@@ -19,6 +19,7 @@ class EvolutionCanal:
             return None
 
         texto = (m.get("conversation") or (m.get("extendedTextMessage") or {}).get("text") or "").strip()
+        doc: dict = {}
         if m.get("audioMessage"):
             tipo = "audio"
         elif m.get("documentMessage") or m.get("documentWithCaptionMessage"):
@@ -32,7 +33,8 @@ class EvolutionCanal:
             tipo = "outro"
 
         return MensagemRecebida(wa_id=key["id"], chat_id=key.get("remoteJid", ""), tipo=tipo, texto=texto,
-                                bruto={"key": key, "message": m})
+                                bruto={"key": key, "message": m}, nome_arquivo=doc.get("fileName") or "",
+                                mimetype=doc.get("mimetype") or "")
 
     def enviar_texto(self, chat_id: str, texto: str) -> str:
         r = httpx.post(f"{self.url}/message/sendText/{self.instancia}", headers=self._headers,

@@ -33,7 +33,9 @@ def obter_canal() -> Canal:
 
 def obter_ia() -> ProvedorIA | None:
     cfg = get_settings()
-    return OpenAIProvedor(cfg.openai_api_key, cfg.openai_model) if cfg.openai_api_key else None
+    if not cfg.openai_api_key:
+        return None
+    return OpenAIProvedor(cfg.openai_api_key, cfg.openai_model, cfg.openai_model_documentos)
 
 
 def obter_sessao_factory():

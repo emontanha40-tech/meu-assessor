@@ -18,6 +18,8 @@ class AgendaAPI(Protocol):
 
     def criar_evento(self, calendario_id: str, corpo: dict) -> dict: ...
 
+    def atualizar_evento(self, calendario_id: str, evento_id: str, corpo: dict) -> dict: ...
+
 
 class GoogleCalendar:
     def __init__(self, token: Callable[[], str]):
@@ -56,6 +58,9 @@ class GoogleCalendar:
 
     def criar_evento(self, calendario_id: str, corpo: dict) -> dict:
         return self._req("POST", f"/calendars/{_quote(calendario_id)}/events", json=corpo)
+
+    def atualizar_evento(self, calendario_id: str, evento_id: str, corpo: dict) -> dict:
+        return self._req("PATCH", f"/calendars/{_quote(calendario_id)}/events/{_quote(evento_id)}", json=corpo)
 
 
 def _quote(cid: str) -> str:

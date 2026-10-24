@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     # IA
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    # Leitura de documentos oficiais (texto + imagem da página): modelo mais preciso
+    openai_model_documentos: str = "gpt-4o"
+
+    # Arquivos recebidos (fora do Git)
+    dados_dir: str = "/app/dados"
 
     fuso: str = "America/Sao_Paulo"
 

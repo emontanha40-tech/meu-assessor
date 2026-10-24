@@ -137,13 +137,20 @@ def propor_rotina(ctx: Contexto) -> Resultado:
 
 # ---------- Executores das confirmações ----------
 
+MSG_DESCONECTADA = "A Google Agenda se desconectou. Manda *conectar agenda* e depois me pede de novo."
+
+
 def _exec_criar_evento(ctx: Contexto, payload: dict) -> str:
+    if ctx.agenda is None:
+        return MSG_DESCONECTADA
     ids = servico.garantir_calendarios(ctx.s, ctx.agenda)
     ctx.agenda.criar_evento(ids[payload["calendario"]], payload["corpo"])
     return f"Pronto, marquei: {payload['resumo']}. ✅"
 
 
 def _exec_criar_rotina(ctx: Contexto, payload: dict) -> str:
+    if ctx.agenda is None:
+        return MSG_DESCONECTADA
     ids = servico.garantir_calendarios(ctx.s, ctx.agenda)
     n = servico.criar_rotina(ctx.s, ctx.agenda, ids, ctx.agora.date())
     return (f"Pronto! Coloquei {n} compromissos da sua rotina na Google Agenda, repetindo toda semana. ✅\n"

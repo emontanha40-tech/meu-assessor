@@ -3,15 +3,19 @@
 Agentes ainda não construídos respondem com o estado real (etapa do roadmap),
 nunca com uma simulação de funcionalidade.
 """
+import re
+
 from assessor import confirmacoes
-from assessor.agentes import agenda
+from assessor.agentes import agenda, institucional
 from assessor.agentes.base import Contexto, Resultado, tratamento
 from assessor.ia.provedor import ProvedorIA
+
+EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES}
 
 # intenção -> (nome amigável, etapa do roadmap em que o agente entra; None = ativo)
 AGENTES: dict[str, tuple[str, str | None]] = {
     "agenda": ("Agenda", None),
-    "institucional": ("Agenda da Associação (ANP)", "Etapa 3"),
+    "institucional": ("Agenda da Associação (ANP)", None),
     "pastoral": ("Gestão pastoral (igrejas, membros, visitas, estudos)", "Etapa 4"),
     "indicadores": ("Indicadores e relatórios", "Etapa 5"),
     "tarefas": ("Tarefas e projetos", "Etapa 5"),
@@ -54,10 +58,16 @@ AJUDA = (
     "• *resumo* — sua agenda de hoje\n"
     "• *rotina* — ver ou colocar sua rotina semanal na agenda\n"
     "• *conectar agenda* — ligar sua Google Agenda\n\n"
+    "🏛️ *Agenda da ANP*\n"
+    "• me manda o *PDF* da agenda aqui no grupo — eu leio e te mostro antes de colocar na agenda\n"
+    "• *agenda anp* — próximos eventos da Associação\n"
+    "• *revisar anp* — eventos que precisam da sua conferência\n\n"
     "• *status* — ver se está tudo funcionando\n"
-    "• pode mandar por texto ou áudio\n\n"
-    "Próximo passo: ler o *PDF da agenda da ANP*."
+    "• pode mandar por texto ou áudio"
 )
+
+RE_VALIDAR = re.compile(r"^(validar|valida|confirmar)\s+(todos|[\d\s,e#]+)$")
+RE_IGNORAR = re.compile(r"^(ignorar|ignora|descartar)\s+([\d\s,e#]+)$")
 
 MSG_CONECTAR = (
     "Pra eu acessar sua Google Agenda, abre este link *no computador onde o assessor está instalado*:\n"
@@ -86,6 +96,15 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         if ctx.agenda is None or ctx.s is None:
             return Resultado("rotina", MSG_AGENDA_DESCONECTADA)
         return agenda.propor_rotina(ctx)
+    if ctx.s is not None:
+        if t in {"revisar anp", "revisar agenda anp", "revisar agenda da anp", "revisar"}:
+            return institucional.revisar(ctx)
+        if t in {"agenda anp", "agenda da anp", "agenda da associação", "agenda da associacao", "eventos da anp"}:
+            return institucional.listar(ctx)
+        if RE_VALIDAR.match(t):
+            return institucional.validar(ctx, t)
+        if RE_IGNORAR.match(t):
+            return institucional.ignorar(ctx, t)
 
     if ctx.s is not None and (resposta := confirmacoes.classificar_resposta(texto)):
         if (pend := confirmacoes.pendente(ctx.s, ctx.agora)) is not None:
@@ -103,6 +122,8 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         if ctx.agenda is None or ctx.s is None:
             return Resultado("agenda", MSG_AGENDA_DESCONECTADA)
         return agenda.tratar(texto, ctx, ia)
+    if intencao == "institucional" and ctx.s is not None:
+        return institucional.listar(ctx)
     nome, etapa = AGENTES[intencao]
     if etapa is None:
         return Resultado(intencao, str(r.get("resposta") or "Beleza!"))
@@ -115,9 +136,7 @@ def _resolver_confirmacao(pend, resposta: str, ctx: Contexto) -> Resultado:
         pend.status = "recusada"
         ctx.s.commit()
         return Resultado("confirmacao", "Beleza, não fiz nada.")
-    if ctx.agenda is None:
-        return Resultado("confirmacao", MSG_AGENDA_DESCONECTADA)
-    msg = agenda.EXECUTORES[pend.acao](ctx, pend.payload)
+    # marca antes de executar: um "sim" repetido durante uma execução longa (PDF) não roda duas vezes
     pend.status = "confirmada"
     ctx.s.commit()
-    return Resultado("confirmacao", msg, "agenda")
+    return Resultado("confirmacao", EXECUTORES[pend.acao](ctx, pend.payload), pend.acao)
