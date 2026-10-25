@@ -33,7 +33,7 @@ services:
       redis:
         condition: service_started
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"  # só este computador (a rede local não alcança)
     environment:
       SERVER_URL: http://localhost:8080
       AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY}
@@ -60,7 +60,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "5678:5678"
+      - "127.0.0.1:5678:5678"  # só este computador
     environment:
       DB_TYPE: postgresdb
       DB_POSTGRESDB_HOST: postgres
@@ -85,13 +85,14 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"  # só este computador; a Evolution chega pela rede interna do Docker
     environment:
       DATABASE_URL: postgresql+psycopg://assessor:${POSTGRES_PASSWORD}@postgres:5432/assessor
       EVOLUTION_URL: http://evolution:8080
       EVOLUTION_API_KEY: ${EVOLUTION_API_KEY}
       EVOLUTION_INSTANCIA: meu-assessor
       GRUPO_ID: ${GRUPO_ID}
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       SECRET_KEY: ${SECRET_KEY}

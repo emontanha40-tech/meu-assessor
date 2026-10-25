@@ -3,7 +3,7 @@ import secrets
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import BackgroundTasks, Depends, FastAPI, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -81,6 +81,11 @@ def health(sessao_factory=Depends(obter_sessao_factory)):
             "microsoft_email": microsoft}
 
 
+def _token_valido(recebido: str, esperado: str) -> bool:
+    """Sem código configurado o webhook fica fechado; a comparação não revela o código pelo tempo de resposta."""
+    return bool(esperado) and secrets.compare_digest(recebido.encode(), esperado.encode())
+
+
 @app.post("/webhook/evolution")
 async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
                             canal: Canal = Depends(obter_canal),
@@ -89,6 +94,10 @@ async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
                             sessao_factory=Depends(obter_sessao_factory),
                             agenda_factory=Depends(obter_agenda_factory),
                             planilha_factory=Depends(obter_planilha_factory)):
+    if not _token_valido(request.headers.get("x-assessor-token", ""), cfg.webhook_token):
+        log.warning("webhook recusado: código secreto ausente ou errado (origem %s)",
+                    request.client.host if request.client else "?")
+        raise HTTPException(status_code=401, detail="não autorizado")
     corpo = await request.json()
     tarefas.add_task(_processar, corpo, canal, ia, cfg, sessao_factory, agenda_factory, planilha_factory)
     return {"ok": True}  # responde rápido; a Evolution não espera o processamento

@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     evolution_api_key: str = ""
     evolution_instancia: str = "meu-assessor"
     grupo_id: str = ""  # único chat que o robô lê; todo o resto é descartado
+    # Código secreto que a Evolution manda no cabeçalho X-Assessor-Token; sem ele o webhook recusa tudo
+    webhook_token: str = ""
 
 
     # IA

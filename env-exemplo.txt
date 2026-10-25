@@ -8,6 +8,11 @@ N8N_ENCRYPTION_KEY=troque-esta-chave-longa
 # ID do grupo "Meu Assessor" no WhatsApp (termina em @g.us)
 GRUPO_ID=
 
+# Código secreto que a Evolution manda ao assessor em cada aviso (cabeçalho X-Assessor-Token).
+# Sem ele o assessor recusa tudo. Gere com: python -c "import secrets; print(secrets.token_urlsafe(32))"
+# e grave o mesmo valor no webhook da instância na Evolution (campo headers).
+WEBHOOK_TOKEN=
+
 # Chave de criptografia dos tokens (gere com:
 # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 SECRET_KEY=

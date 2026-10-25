@@ -16,12 +16,16 @@ docker compose ps
 | Evolution (WhatsApp) | http://127.0.0.1:8080/manager |
 | n8n | http://127.0.0.1:5678 |
 
+As portas atendem só este computador (`127.0.0.1`); outros aparelhos da rede local não alcançam o assessor.
+
 ## Configuração (`.env`)
 
 Copie `env-exemplo.txt` para `.env` e preencha. Variáveis principais:
 
 - `POSTGRES_PASSWORD`, `EVOLUTION_API_KEY`, `N8N_ENCRYPTION_KEY`: senhas internas. **Não troque depois da primeira subida.**
 - `GRUPO_ID`: o grupo do WhatsApp que o robô lê.
+- `WEBHOOK_TOKEN`: código secreto que a Evolution manda em cada aviso (cabeçalho `X-Assessor-Token`, gravado no
+  webhook da instância). Sem ele o assessor recusa a mensagem. Se trocar o código, troque nos dois lugares.
 - `OPENAI_API_KEY`: liga a IA e a transcrição de áudio.
 - `PASTOR_NOME`: nome do pastor atendido (ex.: `Eduardo`), usado nas saudações e no resumo diário.
 - `GOOGLE_PLANILHA_ID`: planilha que recebe uma linha por ganho/gasto anotado.
