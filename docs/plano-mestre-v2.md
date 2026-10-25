@@ -17,6 +17,26 @@ com ACMS e Power BI").
 - Ajuste do plano: em vez de `org_id` em cada tabela, o isolamento usa a hierarquia já existente
   (membro → igreja → distrito → associação), que basta enquanto o assessor é de um pastor só.
 
+**Depois da Fase 1 (24 a 25/10/2026):**
+- Fidelidade no dízimo e na oferta (ACMS), por igreja, classificação e pessoa (🔒, auditada, sem valores), com as
+  categorias do Power BI: recorrente (8–12 meses), sazonal (4–7), pontual (1–3) e não dizimista.
+- Escola Sabatina: lista por pessoa do Minha ES (Cornélio Procópio) e presença/participação de todas as igrejas
+  pelo Power BI; "quem devo reclassificar" cruzando ES, dízimo e classificação.
+- Tudo por igreja (regra do pastor): ficha da igreja e visão do distrito com uma coluna por igreja.
+- Indicadores do C1S1 e do Integrados unificados: o que se repete vale o boletim mais atualizado.
+
+**Consolidação (25/10/2026), sem mudar o que o pastor vê** (214 testes; respostas reais comparadas antes e depois):
+1. Porta de entrada segura: código secreto no webhook e portas só para este computador.
+2. Peças comuns (`assessor/comum.py`): meses, porcentagens, nomes, buscas de igreja e de pessoa.
+3. Dados separados do texto: funções `dados_*` (prontas para o aplicativo) e `*_whatsapp.py` (texto do grupo).
+4. Indicadores ligados à igreja do cadastro (`indicador_valor.igreja_id`), preparando a mudança de distrito.
+5. Arrumação: uma pasta de dados só e cópia diária automática do banco (restauração testada).
+6. Documentação em dia (README, Arquitetura e este andamento).
+
+**Próximos passos:** aplicativo visual sobre os `dados_*` (mantendo o WhatsApp como canal de comando); na
+mudança de distrito em 2027, registrar o "distrito atual" para as igrejas novas terem prioridade e as antigas
+virarem histórico.
+
 **Informações do pastor (24/10/2026):** os dados da Escola Sabatina e do 7Mount virão em breve. Dízimos e ofertas:
 o pastor tem acesso e permissão (relatórios do ACMS e Power BI). A Fase 4 pode começar quando os relatórios
 chegarem, mantendo as regras de proteção (valores individuais nunca vão para a IA externa, acesso restrito e

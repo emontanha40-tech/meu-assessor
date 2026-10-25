@@ -62,11 +62,25 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - `aniversariantes` / `aniversariantes da semana` · `enviar 1 2` / `enviar todos` / `pular 2` /
   `mudar 1: texto` / `usar 3a` — nenhuma felicitação sai sem o comando do pastor
 - PDF da agenda da ANP no grupo · `agenda anp` · `revisar anp` · `validar 12` / `ignorar 13`
+- igrejas e distrito: "como está Sertaneja?", "visão geral do distrito", "anciãos de Uraí"
+- indicadores do Power BI: "quantos dizimistas em Uraí?", "comunhão do distrito", "como ficou o boletim"
+- fidelidade (🔒): "fidelidade de Uraí", "dizimistas recorrentes, sazonais e pontuais", "a Maria dizima?"
+- Escola Sabatina: "presença na ES por igreja", "o Pedro vem à ES?" (🔒), "quem devo reclassificar"
+- visitas e estudos: "visitei a família Silva hoje", "quem está sem visita em Sertaneja"
 - qualquer pergunta, por texto ou áudio
+
+Respostas com 🔒 são de uma pessoa só (a pedida), ficam fora do histórico enviado à IA e entram na auditoria.
+
+## Leitura mensal dos indicadores
+
+No dia em que o Power BI atualiza (C1S1 ~dia 9, Integrados ~dia 16), o assessor avisa no grupo. A leitura é feita
+com o pastor no navegador do Claude (skill `ler-indicadores`), gravada com
+`python -m assessor.indicadores.leituras <arquivo>.json --enviar` e mandada ao grupo.
+Fidelidade (ACMS) e Escola Sabatina (Minha ES) entram pelos comandos de importação descritos na skill.
 
 ## Cadastro de membros (ACMS)
 
-Coloque a exportação em `dados/acms/` (pasta fora do Git) e rode dentro do container:
+Coloque a exportação em `app/dados/acms/` (pasta fora do Git) e rode dentro do container:
 
 ```bash
 docker compose exec app python -m assessor.pastoral.importar_acms /app/dados/acms/contatos-acms.csv
@@ -85,10 +99,13 @@ Também mostra a prévia antes; `--gravar` grava. O telefone do ACMS nunca é al
 
 ```
 app/                 backend Python (FastAPI)
-  assessor/          código: canais, ia, agentes, processamento, modelos
+  assessor/          código: canais, ia, agentes, indicadores, mordomia, pastoral, processamento, modelos
+                     (consultas em duas partes: dados_* e o texto do WhatsApp em *_whatsapp.py)
   alembic/           migrações do banco
   tests/             testes automatizados
+  dados/             importações, documentos e cópias do banco (fora do Git)
 docs/ARQUITETURA.md  arquitetura e decisões
+docs/indicadores/    estudos do Power BI, 7Mount, ACMS e Minha ES
 n8n/                 modelos dos fluxos n8n (sem segredos)
 docs/historico/      planilha-mestre do plano antigo e o gerador dela (só consulta)
 ```

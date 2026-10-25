@@ -1,36 +1,93 @@
 # Arquitetura — Meu Assessor
 
+Atualizada em 25/10/2026, depois da consolidação (etapas 1 a 6).
+
 ## Visão geral
 
 ```
 WhatsApp (grupo "Meu Assessor")
         │
         ▼
-Evolution API ──webhook──► app (FastAPI) ──repasse──► n8n (fluxos legados)
-   ▲                         │
-   │  sendText               ├─ Canal (EvolutionCanal; futuro: WhatsApp oficial)
-   └─────────────────────────┤
-                             ├─ Coordenador (Agente 1) ──► agentes especialistas
-                             ├─ ProvedorIA (OpenAI GPT + Whisper)
-                             └─ PostgreSQL (banco "assessor")
+Evolution API ──webhook + código secreto──► app (FastAPI)
+   ▲                                          │
+   │  sendText                                ├─ Canal (EvolutionCanal; futuro: WhatsApp oficial)
+   └──────────────────────────────────────────┤
+                                              ├─ Coordenador ──► agentes especialistas
+                                              ├─ ProvedorIA (OpenAI GPT + Whisper)
+                                              ├─ Agendador (resumo, pausas, aniversários, lembretes)
+                                              └─ PostgreSQL (banco "assessor") ◄── backup diário
 ```
 
-Tudo roda no `docker compose`: `postgres`, `redis`, `evolution`, `n8n`, `app`.
+Tudo roda no `docker compose`: `postgres`, `redis`, `evolution`, `app`, `backup` e `n8n`. O n8n fica ligado
+para automações futuras, mas o assessor não depende dele hoje. As portas atendem só este computador (`127.0.0.1`).
 
 ## Fluxo de uma mensagem
 
-1. A Evolution envia `messages.upsert` para `POST /webhook/evolution`.
+1. A Evolution envia `messages.upsert` para `POST /webhook/evolution` com o cabeçalho `X-Assessor-Token`.
+   Sem o código certo (`WEBHOOK_TOKEN`), a resposta é `401` e nada é processado. Sem código configurado, o
+   webhook fica fechado.
 2. O app responde `200` na hora e processa em segundo plano.
-3. Se `N8N_FORWARD_URL` estiver configurado, o evento é repassado ao n8n
-   (exceto as respostas do próprio robô).
-4. `processamento.processar`:
+3. `processamento.processar`:
    - descarta qualquer conversa que não seja `GRUPO_ID`, **sem armazenar**;
-   - descarta mensagens do robô (prefixo 🤖) e do n8n (✅ 📊 ⚠️);
+   - descarta mensagens do próprio robô (prefixo 🤖);
    - grava a mensagem com `wa_id` único: webhook repetido cai na deduplicação;
    - áudio é baixado e transcrito (Whisper);
-   - o Coordenador classifica a intenção e responde;
+   - o Coordenador classifica a intenção e passa ao agente;
    - a resposta é enviada, e o ID dela é gravado. Assim, o eco no webhook nunca vira um loop;
    - cada execução gera um registro em `execucao_agente`, com o erro, se houver.
+4. Respostas com dado individual restrito começam com 🔒 (`comum.MARCA_RESTRITA`). Elas não entram no histórico
+   enviado à IA (viram "[dado restrito]") nem no `execucao_agente.saida`.
+
+## Camadas: dados × texto (preparo do aplicativo)
+
+As consultas são feitas em duas partes, para que o WhatsApp e o futuro aplicativo usem a mesma lógica:
+
+| Parte | O que faz | Exemplos |
+|---|---|---|
+| `dados_*` | Consulta o banco e devolve **só dados** (dicionários prontos para JSON, sem asterisco nem emoji) | `painel.dados_ficha_igreja`, `painel.dados_distrito`, `painel.dados_indicador`, `fidelidade.dados_por_igreja`, `fidelidade.dados_pessoa`, `escola_sabatina.dados_resumo`, `escola_sabatina.dados_revisar_classificacao`, `leituras.dados_resumo` |
+| `*_whatsapp.py` | Só formatação: transforma os dados no texto do grupo, sem acessar o banco | `painel_whatsapp`, `fidelidade_whatsapp`, `escola_sabatina_whatsapp`, `boletim_whatsapp` |
+
+As funções antigas (`ficha_igreja`, `visao_distrito`, `por_igreja`…) continuam com o mesmo nome e resultado:
+chamam `dados_*` e depois o texto. Um aplicativo novo é só mais uma "porta de saída" sobre os mesmos `dados_*`.
+
+**Regra do pastor:** todo dado sai **por igreja**: responde para uma igreja quando ela é citada, tem uma linha por
+igreja no distrito, entra na ficha da igreja e numa coluna da visão do distrito (ver `CLAUDE.md`).
+
+## Peças comuns (`assessor/comum.py`)
+
+Meses (`MESES`, `mes_extenso`, `mes_curto`), porcentagem (`pct`), normalização de nomes sem acento
+(`normalizar`), busca de igreja (`igreja_por_nome`: com duas de mesmo nome, não adivinha) e de pessoa
+(`buscar_por_nome`) e a marca 🔒. Todos os módulos usam estas, sem cópias.
+
+## Membros e cadastro do ACMS
+
+- `pastoral/importar_acms.py`: importa o CSV do ACMS; reimportar atualiza, não duplica e não apaga. Cada
+  importação registra a data de referência em `lote_importacao`, e cada mudança de um membro fica em
+  `membro_historico`.
+- Hierarquia DSA → USB → ANP → distrito (`org_unidade`), com as igrejas ligadas ao distrito (`igreja.distrito_id`).
+- Consultas individuais restritas ficam na auditoria (`log_auditoria`: ação e escopo, sem o conteúdo).
+
+## Indicadores (Power BI: C1S1 e Integrados na Missão)
+
+- A leitura mensal é feita com o pastor presente (skill `ler-indicadores`) e gravada por `indicadores/leituras.py`
+  em `indicador_valor`. Cada número de igreja fica **ligado à igreja do cadastro** (`igreja_id`); o nome que veio
+  do Power BI continua guardado. Nome sem par no cadastro é avisado na gravação.
+- **Visão unificada** (`painel._unificados`): o mesmo indicador nos dois boletins (dizimistas, ofertantes,
+  batismos em quantidade: `catalogo.MESMA_DEFINICAO`) aparece uma vez, com o boletim **mais atualizado** (mês
+  fechado mais recente; no empate, a data de atualização do Power BI). Comunhão e batismos de qualidade têm conta
+  diferente nos dois boletins e mostram os dois números, cada um com a sua base (`catalogo.DEFINICOES`).
+- Fórmula dos pontos do 7Mount e definições: `docs/indicadores/`.
+- Lembretes no dia em que cada boletim costuma atualizar (C1S1 ~dia 9, Integrados ~dia 16), repetidos até a
+  leitura ser gravada (`indicadores/lembrete.py`).
+
+## Fidelidade (ACMS) e Escola Sabatina (Minha ES)
+
+- **Fidelidade** (`mordomia/fidelidade.py`): guarda só em quantos dos últimos 12 meses houve lançamento
+  (`fidelidade_membro.meses`), **nunca valores**. Categorias do Power BI (Fidelidade Institucional): recorrente
+  8–12 meses, sazonal 4–7, pontual 1–3, não dizimista 0. Regular (4+) é a régua de "membros engajados".
+- **Escola Sabatina** (`pastoral/escola_sabatina.py`): lista por pessoa do relatório de Presença do Minha ES
+  (`presenca_es`, sem e-mail e telefone; hoje só Cornélio Procópio) e, para as outras igrejas, presença e
+  participação do Power BI. "Quem devo reclassificar" cruza ES e dízimo com a classificação do ACMS.
 
 ## Agenda (Etapa 2)
 
@@ -41,11 +98,13 @@ Tudo roda no `docker compose`: `postgres`, `redis`, `evolution`, `n8n`, `app`.
   robô pergunta no WhatsApp se pode criar a rotina.
 - **Rotina:** tabela `rotina_item`, preenchida com a rotina do comando mestre. Cada item fixo vira um evento recorrente
   (`RRULE:FREQ=WEEKLY`) com `extendedProperties.private.origem = meu-assessor`. Itens condicionais não são fixados.
+  O itinerário em PDF gera pausas da rotina (`pausa_rotina`).
 - **Confirmação:** criar evento ou rotina grava uma linha em `confirmacao_pendente`. Só um "sim" executa.
   A confirmação expira em 30 minutos (24 horas para a rotina).
 - **Conflitos:** sobreposição de eventos com horário e "ocupados". São só reportados.
-- **Resumo diário:** APScheduler dentro do app, `RESUMO_DIARIO_HORA` (padrão 06:30). Se o PC estiver dormindo
-  no horário, o resumo ainda é enviado em até 2 horas.
+- **Agendador** (APScheduler dentro do app): de manhã, nesta ordem, pausas da rotina, resumo diário
+  (`RESUMO_DIARIO_HORA`, padrão 06:30), proposta de aniversários e lembrete dos indicadores. Se o PC estiver
+  dormindo, sai ao acordar, até 14h. Uma tarefa com erro não impede as outras.
 
 ## Agenda oficial da ANP por PDF (Etapa 3)
 
@@ -63,39 +122,52 @@ Tudo roda no `docker compose`: `postgres`, `redis`, `evolution`, `n8n`, `app`.
 
 ## Agentes
 
-| Intenção | Agente | Etapa |
+| Intenção | Agente (módulo) | Situação |
 |---|---|---|
-| conversa, status, ajuda | Coordenador | 1 ✅ |
-| agenda | Agenda Inteligente | 2 ✅ (aguarda conectar a conta) |
-| institucional | Agenda ANP (PDF) | 3 ✅ |
-| pastoral | Gestão Pastoral | 4 |
-| indicadores, tarefas | Indicadores / Tarefas | 5 |
-| financas, documentos, fiscal | Finanças / Documentos / Fiscal | 6 |
-| pesquisa, comunicacao | Pesquisa / Comunicação | 7 |
+| conversa, status, ajuda, comandos, ensinar | Coordenador (`coordenador.py`, `comandos.py`) | ✅ |
+| agenda | Agenda Inteligente (`agenda.py`) | ✅ |
+| institucional | Agenda ANP por PDF (`institucional.py`) | ✅ |
+| registro, financas | Registros e finanças pessoais (`registro.py`, planilha Google) | ✅ |
+| pastoral, indicadores | Membros, igrejas, indicadores, fidelidade e ES (`membros.py`) | ✅ |
+| acompanhamento | Visitas e estudos bíblicos, detalhe sigiloso cifrado (`acompanhamento.py`) | ✅ |
+| pesquisa, comunicacao, outros | ainda não construídos | responde com o estado real |
 
-Um agente ainda não construído responde com o estado real, sem simular dados.
+Um agente ainda não construído responde com o estado real, sem simular dados. A IA só entende o pedido e escolhe
+entre valores do banco; as consultas são feitas pelo código, só leitura.
 
 ## Regras de segurança aplicadas por desenho
 
-- Segredos só no `.env`, que está fora do Git.
+- Segredos só no `.env`, que está fora do Git. Dados (`app/dados/`) e cópias do banco também ficam fora do Git.
+- O webhook exige o código secreto, e as portas atendem só este computador.
 - O robô só lê um grupo. As demais conversas não são gravadas.
 - Não existe ferramenta de pagamento ou transferência.
-- Não há envio a terceiros: o canal só envia para o `chat_id` da mensagem recebida.
-- Ações sensíveis passam pela tabela `confirmacao_pendente`, que entra em uso a partir da Etapa 2.
+- Não há envio a terceiros: o canal só envia para o `chat_id` da mensagem recebida. Felicitações de aniversário
+  só saem com o comando do pastor.
+- Ações sensíveis passam pela tabela `confirmacao_pendente`.
+- Dado individual (fidelidade, ES, visita sigilosa): só da pessoa pedida, marcado com 🔒, fora do histórico da IA
+  e registrado na auditoria. Fidelidade nunca guarda valores em dinheiro.
+- Logins nos sistemas oficiais (ACMS, Power BI, 7Mount, Minha ES, Outlook) são sempre feitos pelo pastor; não
+  há robô que entre nesses sistemas com a senha dele.
 
 ## Banco de dados
 
-As migrações ficam em `app/alembic/versions`. Para criar uma nova:
+27 tabelas do assessor, com migrações em `app/alembic/versions` (só acrescentam e têm volta). Para criar uma nova:
 
 ```bash
 docker compose run --rm app alembic revision --autogenerate -m "descricao"
 ```
+
+Antes de uma migração que mexe em dados, faça uma cópia manual e teste a migração indo e voltando numa cópia do
+banco. A cópia diária automática e a restauração estão no `README.md`.
 
 ## Testes
 
 ```bash
 docker compose run --rm --no-deps -e DATABASE_URL=sqlite:// app pytest -q
 ```
+
+214 testes em 25/10/2026. Nas mudanças de organização interna, além dos testes, as respostas com os dados reais
+são comparadas antes e depois (precisam sair idênticas).
 
 ## Decisões
 
