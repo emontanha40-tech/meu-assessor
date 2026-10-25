@@ -99,5 +99,5 @@ docker compose run --rm --no-deps -e DATABASE_URL=sqlite:// app pytest -q
 
 ## Decisões
 
-Ver a aba **Histórico de alterações** em `ROBO_IA_MASTER_PLAN.xlsx`
-(gerada por `python tools/gerar_master_plan.py`).
+As decisões novas ficam nas mensagens de commit e em `docs/`. O histórico do plano antigo está em
+`docs/historico/ROBO_IA_MASTER_PLAN.xlsx` (aba **Histórico de alterações**), só para consulta.

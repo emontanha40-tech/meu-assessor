@@ -53,6 +53,9 @@ services:
     volumes:
       - evolution_instances:/evolution/instances
 
+  # Ligado por decisão do pastor (25/10/2026), para automações futuras; o assessor não depende dele hoje.
+  # A chave de criptografia fica nos dados do próprio n8n (volume n8n_data): não definir N8N_ENCRYPTION_KEY
+  # com outro valor, ou as credenciais já salvas no n8n deixam de abrir.
   n8n:
     image: n8nio/n8n:1.88.0
     restart: unless-stopped
@@ -101,8 +104,36 @@ services:
       GOOGLE_PLANILHA_ID: ${GOOGLE_PLANILHA_ID:-}
       TZ: America/Sao_Paulo
     volumes:
-      - ./app:/app  # desenvolvimento: código editado no PC vale sem rebuild (reinicie o serviço)
-      - ./dados:/dados:ro  # arquivos de importação (ACMS etc.), fora do Git; só leitura
+      - ./app:/app  # código editado no PC vale sem rebuild (reinicie); inclui app/dados (importações e cópias, fora do Git)
+
+  # Cópia de segurança diária do banco do assessor em app/dados/backups (fora do Git).
+  # Confere de hora em hora; faz uma cópia por dia e guarda 30 dias. Cópias manuais (outro nome) não são apagadas.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./app/dados/backups:/backups
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          f="/backups/assessor-$$(date +%Y-%m-%d).sql.gz"
+          if [ ! -s "$$f" ]; then
+            if pg_dump -h postgres -U assessor -d assessor --no-owner | gzip > "$$f.tmp" && [ -s "$$f.tmp" ]; then
+              mv "$$f.tmp" "$$f" && echo "cópia feita: $$f"
+            else
+              rm -f "$$f.tmp"; echo "ERRO: cópia do banco falhou"
+            fi
+          fi
+          find /backups -name 'assessor-20*.sql.gz' -mtime +30 -delete
+          sleep 3600
+        done
 
 volumes:
   postgres_data:

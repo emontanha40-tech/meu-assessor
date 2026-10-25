@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from assessor import confirmacoes
 from assessor.agentes.base import Contexto, Resultado, calendario_referencia
-from assessor.models import EnvioAniversario, Membro, Preferencia
+from assessor.models import Membro, Preferencia
 from assessor.pastoral import aniversarios
 
 MAX_INSTRUCOES = 30

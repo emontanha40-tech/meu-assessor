@@ -1,8 +1,8 @@
 """Importação do cadastro do ACMS (contatos-acms.csv: separador ';', UTF-8) para o banco do assessor.
 
 Uso (dentro do container):
-    python -m assessor.pastoral.importar_acms /dados/acms/contatos-acms.csv            # só mostra os totais
-    python -m assessor.pastoral.importar_acms /dados/acms/contatos-acms.csv --gravar   # grava
+    python -m assessor.pastoral.importar_acms /app/dados/acms/contatos-acms.csv            # só mostra os totais
+    python -m assessor.pastoral.importar_acms /app/dados/acms/contatos-acms.csv --gravar   # grava
     ... --gravar --referencia=2026-11-02   # dia em que o CSV foi exportado do ACMS (padrão: hoje)
 
 Regras:

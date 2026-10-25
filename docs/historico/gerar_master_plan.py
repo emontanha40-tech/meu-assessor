@@ -1,6 +1,6 @@
 """Gera ROBO_IA_MASTER_PLAN.xlsx — centro de controle do desenvolvimento.
 
-Uso:  python tools/gerar_master_plan.py
+Uso:  python docs/historico/gerar_master_plan.py
 A planilha é sempre regerada a partir deste arquivo; edite aqui, não no Excel,
 o que for estrutura (abas, colunas, requisitos). Status e resultados de teste
 podem ser atualizados direto na planilha entre uma geração e outra.
@@ -17,7 +17,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
-SAIDA = Path(__file__).resolve().parent.parent / "ROBO_IA_MASTER_PLAN.xlsx"
+SAIDA = Path(__file__).resolve().parent / "ROBO_IA_MASTER_PLAN.xlsx"  # fica ao lado deste arquivo
 
 AZUL = "1F2A44"
 AZUL_CLARO = "E8EDF5"

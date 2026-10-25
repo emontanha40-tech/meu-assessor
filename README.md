@@ -18,6 +18,24 @@ docker compose ps
 
 As portas atendem só este computador (`127.0.0.1`); outros aparelhos da rede local não alcançam o assessor.
 
+O **n8n** fica ligado para automações futuras; hoje o assessor não depende dele. A chave de criptografia do n8n
+está nos dados dele (volume `n8n_data`): não defina `N8N_ENCRYPTION_KEY` com outro valor no `.env`.
+
+## Cópia de segurança do banco
+
+O serviço `backup` faz **uma cópia por dia** do banco do assessor em `app/dados/backups/assessor-AAAA-MM-DD.sql.gz`
+(fora do Git) e guarda os últimos 30 dias. Cópias com outro nome (as manuais, feitas antes de uma mudança grande)
+não são apagadas. Para conferir: `docker compose logs backup`.
+
+Para restaurar (substitui o banco atual; pare o assessor antes):
+
+```bash
+docker compose stop app
+docker compose exec -T postgres sh -c "dropdb -U assessor assessor && createdb -U assessor assessor"
+gunzip -c app/dados/backups/assessor-AAAA-MM-DD.sql.gz | docker compose exec -T postgres psql -q -U assessor -d assessor
+docker compose start app
+```
+
 ## Configuração (`.env`)
 
 Copie `env-exemplo.txt` para `.env` e preencha. Variáveis principais:
@@ -51,7 +69,7 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 Coloque a exportação em `dados/acms/` (pasta fora do Git) e rode dentro do container:
 
 ```bash
-docker compose exec app python -m assessor.pastoral.importar_acms /dados/acms/contatos-acms.csv
+docker compose exec app python -m assessor.pastoral.importar_acms /app/dados/acms/contatos-acms.csv
 ```
 
 Sem `--gravar` só mostra os totais. Reimportar atualiza, não duplica e não apaga ninguém.
@@ -72,6 +90,5 @@ app/                 backend Python (FastAPI)
   tests/             testes automatizados
 docs/ARQUITETURA.md  arquitetura e decisões
 n8n/                 modelos dos fluxos n8n (sem segredos)
-tools/               gerador da planilha-mestre
-ROBO_IA_MASTER_PLAN.xlsx  centro de controle do projeto
+docs/historico/      planilha-mestre do plano antigo e o gerador dela (só consulta)
 ```
