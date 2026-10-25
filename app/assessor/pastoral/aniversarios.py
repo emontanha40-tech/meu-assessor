@@ -2,6 +2,7 @@
 
 A felicitação sai do WhatsApp do pastor, sem o prefixo do robô, como mensagem dele.
 Nunca envia duas vezes à mesma pessoa no mesmo dia; quem não tem celular só aparece na lista.
+As consultas têm a parte de dados (dados_*, para o aplicativo) e o texto em aniversarios_whatsapp.py.
 """
 import random
 import re
@@ -13,6 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assessor.canais.base import Canal
+from assessor.comum import telefone_legivel
+from assessor.pastoral import aniversarios_whatsapp
 from assessor.models import EnvioAniversario, Igreja, Membro, SugestaoContato
 
 LETRAS = "abcd"
@@ -128,38 +131,37 @@ def propor(s: Session, dia: date, canal: Canal | None = None) -> str | None:
     return _texto_lista(s, dia, sem_celular, sem_whatsapp)
 
 
+def _pessoa(s: Session, m: Membro, dia: date) -> dict:
+    return {"id": m.id, "nome": m.nome, "igreja": _igreja(s, m), "idade": _idade(m, dia)}
+
+
+def dados_lista_do_dia(s: Session, dia: date, sem_celular: list[Membro] | None = None,
+                       sem_whatsapp: list[Membro] | None = None) -> dict:
+    """A lista do dia, só dados: cada felicitação proposta (situação, texto próprio, contatos para escolher)
+    e quem não tem como receber. Sem as listas (ex.: o aplicativo), quem ficou de fora é recalculado pelo cadastro."""
+    propostas = propostas_do_dia(s, dia)
+    if sem_celular is None and sem_whatsapp is None:
+        com_proposta = {e.membro_id for e in propostas}
+        resto = [m for m in aniversariantes(s, dia) if m.id not in com_proposta]
+        sem_celular = [m for m in resto if not numero_whatsapp(m)]
+        sem_whatsapp = [m for m in resto if numero_whatsapp(m)]
+    itens = []
+    for e in propostas:
+        m = s.get(Membro, e.membro_id)
+        itens.append({**_pessoa(s, m, dia), "ordem": e.ordem, "status": e.status,
+                      "sem_whatsapp": e.status == "erro" and SEM_WHATSAPP in e.erro,
+                      "texto_proprio": e.texto if e.status == "proposto" and e.texto != texto_padrao(m) else None,
+                      "sugestoes": [{"letra": letra, "nome_contato": sug.nome_contato, "numero": sug.numero}
+                                    for letra, sug in zip(LETRAS, _sugestoes(s, m))] if e.status == "escolher" else []})
+    return {"data": dia.isoformat(), "propostas": itens,
+            "sem_celular": [_pessoa(s, m, dia) for m in sem_celular or []],
+            "sem_whatsapp": [_pessoa(s, m, dia) for m in sem_whatsapp or []],
+            "pendentes": sum(1 for i in itens if i["status"] == "proposto"), "modelo": MODELO.format(nome="NOME")}
+
+
 def _texto_lista(s: Session, dia: date, sem_celular: list[Membro] | None = None,
                  sem_whatsapp: list[Membro] | None = None) -> str:
-    """Lista do dia. A mensagem padrão aparece uma vez; só os textos trocados com 'mudar' aparecem na pessoa."""
-    rotulo = {"enviado": "✅ enviado", "pulado": "⏭️ pulado", "erro": "⚠️ não foi"}
-    linhas = [f"🎂 *Aniversariantes de hoje ({dia:%d/%m})*", ""]
-    pendentes = 0
-    for e in propostas_do_dia(s, dia):
-        m = s.get(Membro, e.membro_id)
-        situacao = f" — {rotulo[e.status]}" if e.status in rotulo else ""
-        if e.status == "erro" and SEM_WHATSAPP in e.erro:
-            situacao = " — ⚠️ número sem WhatsApp: ligue ou fale pessoalmente"
-        linhas.append(f"*{e.ordem}. {m.nome}* ({_igreja(s, m)}, {_idade(m, dia)} anos){situacao}")
-        if e.status == "proposto":
-            pendentes += 1
-            if e.texto != texto_padrao(m):
-                linhas.append(f"   ✏️ texto próprio: {e.texto}")
-        elif e.status == "escolher":
-            linhas.append("   O número do cadastro não tem WhatsApp. É algum destes contatos seus?")
-            for letra, sug in zip(LETRAS, _sugestoes(s, m)):
-                linhas.append(f"   {letra}) {sug.nome_contato} — {_telefone_legivel(sug.numero)}")
-            linhas.append(f"   Responde *usar {e.ordem}a* (ou *usar {e.ordem} nenhum*)")
-    for m in sem_celular or []:
-        linhas.append(f"• {m.nome} ({_igreja(s, m)}, {_idade(m, dia)} anos) — sem celular: ligue ou fale pessoalmente")
-    for m in sem_whatsapp or []:
-        linhas.append(f"• {m.nome} ({_igreja(s, m)}, {_idade(m, dia)} anos) — o número do cadastro não tem "
-                      "WhatsApp: ligue ou fale pessoalmente")
-    if pendentes:
-        linhas += ["", "📝 *Mensagem* (vai com o primeiro nome de cada um):", "",
-                   MODELO.format(nome="NOME"), "",
-                   "Nada é enviado sem você mandar. Responde:",
-                   "• *enviar 1 2* (ou *enviar todos*)\n• *pular 2*\n• *mudar 1: seu texto*"]
-    return "\n".join(linhas)
+    return aniversarios_whatsapp.lista_do_dia(dados_lista_do_dia(s, dia, sem_celular or [], sem_whatsapp or []))
 
 
 def _por_ordem(s: Session, dia: date, texto: str) -> list[EnvioAniversario]:
@@ -217,12 +219,7 @@ def _sugestoes(s: Session, m: Membro) -> list[SugestaoContato]:
                           .order_by(SugestaoContato.pontuacao.desc(), SugestaoContato.id).limit(len(LETRAS))))
 
 
-def _telefone_legivel(numero: str) -> str:
-    """(43) 99999-1234. O WhatsApp guarda muitos celulares sem o 9 extra; para ler, ele volta."""
-    d = numero[2:] if numero.startswith("55") else numero
-    if len(d) == 10 and d[2] in "6789":
-        d = d[:2] + "9" + d[2:]
-    return f"({d[:2]}) {d[2:-4]}-{d[-4:]}" if len(d) >= 10 else numero
+_telefone_legivel = telefone_legivel  # nome antigo, usado por outros módulos
 
 
 def usar(s: Session, dia: date, ordem: int, escolha: str) -> str:
@@ -270,13 +267,11 @@ def mudar(s: Session, dia: date, ordem: int, novo_texto: str) -> str:
     return f"Mudei a {ordem}. Vai assim:\n_{e.texto}_\n\nPra mandar: *enviar {ordem}*."
 
 
+def dados_semana(s: Session, hoje: date, dias: int = 7) -> dict:
+    return {"hoje": hoje.isoformat(), "dias": dias,
+            "aniversariantes": [{**_pessoa(s, m, d), "data": d.isoformat()}
+                                for d in (hoje + timedelta(i) for i in range(dias)) for m in aniversariantes(s, d)]}
+
+
 def semana(s: Session, hoje: date, dias: int = 7) -> str:
-    linhas = [f"🎂 *Aniversariantes dos próximos {dias} dias*"]
-    achou = False
-    for i in range(dias):
-        d = hoje + timedelta(i)
-        for m in aniversariantes(s, d):
-            achou = True
-            quando = "hoje" if i == 0 else "amanhã" if i == 1 else f"{d:%d/%m}"
-            linhas.append(f"• {quando}: {m.nome} ({_igreja(s, m)}, faz {_idade(m, d)})")
-    return "\n".join(linhas) if achou else f"Ninguém faz aniversário nos próximos {dias} dias."
+    return aniversarios_whatsapp.semana(dados_semana(s, hoje, dias))

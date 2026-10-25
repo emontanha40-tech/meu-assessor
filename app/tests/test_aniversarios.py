@@ -204,3 +204,18 @@ def test_proposta_da_manha_vai_so_pro_grupo_uma_vez(s, monkeypatch):
     assert grupo[0][0] == "g" and "Aniversariantes de hoje" in grupo[0][1]
     assert agendador.propor_aniversarios(Fabrica(), canal, HOJE) == "pulado:ja_proposto"
     assert canal.enviadas == []  # nada aos aniversariantes
+
+
+def test_dados_da_lista_e_da_semana_para_o_aplicativo(s):
+    import json
+    canal = CanalVerificador({"5543999990001": "554399990001"})  # só a Maria tem WhatsApp
+    texto_da_manha = aniversarios.propor(s, HOJE.date(), canal)
+    d = aniversarios.dados_lista_do_dia(s, HOJE.date())  # o aplicativo recalcula quem ficou de fora
+    json.dumps(d)
+    assert [(p["ordem"], p["nome"], p["status"]) for p in d["propostas"]] == [(1, "MARIA DA SILVA", "proposto")]
+    assert [p["nome"] for p in d["sem_celular"]] == ["Pedro Sem Celular"]
+    assert [p["nome"] for p in d["sem_whatsapp"]] == ["João Souza"] and d["pendentes"] == 1
+    assert aniversarios.aniversarios_whatsapp.lista_do_dia(d) == texto_da_manha  # mesma lista nos dois canais
+    sem = aniversarios.dados_semana(s, HOJE.date())
+    assert [(a["data"], a["nome"], a["idade"]) for a in sem["aniversariantes"]][:2] == [
+        ("2026-10-24", "João Souza", 51), ("2026-10-24", "MARIA DA SILVA", 46)]

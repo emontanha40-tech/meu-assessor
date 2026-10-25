@@ -1,8 +1,7 @@
 """Texto do WhatsApp para as consultas de membros (só formatação: recebe o que `membros.dados_*` devolve)."""
 from datetime import date
 
-from assessor.comum import MESES
-from assessor.pastoral.aniversarios import _telefone_legivel
+from assessor.comum import MESES, telefone_legivel as _telefone_legivel
 
 MAX_LISTA = 40  # nomes por mensagem no grupo; os dados (para o aplicativo) trazem a lista completa
 

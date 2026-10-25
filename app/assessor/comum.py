@@ -43,6 +43,14 @@ def normalizar(t: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", t).strip()[:200]
 
 
+def telefone_legivel(numero: str) -> str:
+    """(43) 99999-1234. O WhatsApp guarda muitos celulares sem o 9 extra; para ler, ele volta."""
+    d = numero[2:] if numero.startswith("55") else numero
+    if len(d) == 10 and d[2] in "6789":
+        d = d[:2] + "9" + d[2:]
+    return f"({d[:2]}) {d[2:-4]}-{d[-4:]}" if len(d) >= 10 else numero
+
+
 def igreja_por_nome(s: Session, nome: str) -> Igreja | None:
     """A igreja do cadastro com esse nome (sem diferença de acento ou maiúscula). Com duas de mesmo nome
     (ex.: "Central" em distritos diferentes), não adivinha: devolve None."""
