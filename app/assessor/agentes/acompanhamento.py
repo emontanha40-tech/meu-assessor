@@ -2,7 +2,8 @@
 
 Sigilo (comando mestre + LGPD): o resumo da visita é administrativo; o que for sensível (saúde,
 aconselhamento, problemas pessoais) vai cifrado em `detalhes_cifrados` e só aparece se o pastor pedir.
-A IA só estrutura o pedido; quem grava e consulta é o código.
+A IA só estrutura o pedido; quem grava e consulta é o código. As consultas têm a parte de dados (dados_*, para
+o aplicativo) e o texto do grupo em acompanhamento_whatsapp.py.
 """
 import json
 from calendar import monthrange
@@ -12,6 +13,8 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from assessor.agentes import acompanhamento_whatsapp
+from assessor.agentes.acompanhamento_whatsapp import ICONE
 from assessor.agentes.base import Contexto, Resultado, calendario_referencia, com_historico
 from assessor.comum import buscar_por_nome, igreja_por_nome, normalizar as normalizar_titulo
 from assessor.ia.provedor import ProvedorIA
@@ -20,8 +23,6 @@ from assessor.seguranca import cifrar, decifrar
 
 TIPOS_VISITA = ("visita", "enfermo", "aconselhamento", "outro")
 STATUS_ESTUDO = ("ativo", "pausado", "concluido", "batismo", "desistiu")
-ICONE = {"visita": "🏠", "enfermo": "🙏", "aconselhamento": "🤝", "outro": "🗒️"}
-MAX_LISTA = 30
 
 PROMPT = """Você estrutura pedidos de um pastor sobre o ACOMPANHAMENTO pastoral: visitas que ele JÁ FEZ, estudos
 bíblicos e o relatório do mês. (Marcar/agendar visita futura NÃO é aqui.)
@@ -150,47 +151,52 @@ def registrar_visita(ctx: Contexto, r: dict) -> str:
     return msg
 
 
-def visitas_periodo(s: Session, ini: date, fim: date) -> str:
+def dados_visitas_periodo(s: Session, ini: date, fim: date) -> dict:
+    """Visitas do período, só dados (sem os detalhes sigilosos, que só saem com dados_detalhes_visita)."""
     vs = list(s.scalars(select(Visita).where(Visita.data >= ini, Visita.data <= fim).order_by(Visita.data)))
-    titulo = f"*Visitas de {ini:%d/%m} a {fim:%d/%m}*"
-    if not vs:
-        return f"{titulo}\nNenhuma visita registrada nesse período."
     por_igreja = Counter(_nome_igreja(s, v.igreja_id) or "sem igreja" for v in vs)
-    linhas = [f"{titulo} — {len(vs)}", " · ".join(f"{k}: {n}" for k, n in por_igreja.most_common()), ""]
-    linhas += [f"#{v.id} {v.data:%d/%m} {ICONE.get(v.tipo, '🏠')} {v.pessoa}" + (f" — {v.resumo}" if v.resumo else "")
-               + (" 🔒" if v.detalhes_cifrados else "") for v in vs[-MAX_LISTA:]]
-    if any(v.detalhes_cifrados for v in vs):
-        linhas.append("\n🔒 = tem detalhes com sigilo (\"detalhes da visita 3\").")
-    return "\n".join(linhas)
+    return {"inicio": ini.isoformat(), "fim": fim.isoformat(), "total": len(vs),
+            "por_igreja": [{"igreja": k, "total": n} for k, n in por_igreja.most_common()],
+            "visitas": [{"id": v.id, "data": v.data.isoformat(), "tipo": v.tipo, "pessoa": v.pessoa,
+                         "igreja": _nome_igreja(s, v.igreja_id), "resumo": v.resumo,
+                         "tem_detalhes": bool(v.detalhes_cifrados)} for v in vs]}
+
+
+def visitas_periodo(s: Session, ini: date, fim: date) -> str:
+    return acompanhamento_whatsapp.visitas_periodo(dados_visitas_periodo(s, ini, fim))
+
+
+def dados_detalhes_visita(s: Session, numero: int) -> dict:
+    """Detalhes sigilosos de UMA visita (dado restrito 🔒: só quando o pastor pede)."""
+    v = s.get(Visita, numero) if numero else None
+    if v is None:
+        return {"numero": numero, "existe": False}
+    return {"numero": numero, "existe": True, "id": v.id, "pessoa": v.pessoa, "data": v.data.isoformat(),
+            "restrito": True, "detalhes": decifrar(v.detalhes_cifrados) if v.detalhes_cifrados else None}
 
 
 def detalhes_visita(s: Session, numero: int) -> str:
-    v = s.get(Visita, numero) if numero else None
-    if v is None:
-        return "Não achei essa visita. Manda \"visitas do mês\" pra ver os números."
-    if not v.detalhes_cifrados:
-        return f"A visita #{v.id} ({v.pessoa}, {v.data:%d/%m}) não tem detalhes guardados."
-    return f"🔒 *Visita #{v.id}* — {v.pessoa}, {v.data:%d/%m}\n{decifrar(v.detalhes_cifrados)}"
+    return acompanhamento_whatsapp.detalhes_visita(dados_detalhes_visita(s, numero))
 
 
-def sem_visita(s: Session, igreja_id: int | None, hoje: date, limite: int = 15) -> str:
+def dados_sem_visita(s: Session, igreja_id: int | None, hoje: date) -> dict:
+    """Membros do mais antigo ao mais recente sem visita (lista completa; o grupo mostra os primeiros)."""
     q = select(Membro).where(Membro.e_membro)
     if igreja_id:
         q = q.where(Membro.igreja_id == igreja_id)
     ultimas = dict(s.execute(select(Visita.membro_id, func.max(Visita.data)).where(Visita.membro_id.is_not(None))
                              .group_by(Visita.membro_id)).all())
     membros = sorted(s.scalars(q), key=lambda m: (ultimas.get(m.id) or date.min, m.nome))
-    onde = f" em {_nome_igreja(s, igreja_id)}" if igreja_id else ""
-    linhas = [f"*Quem está há mais tempo sem visita{onde}*"]
-    for m in membros[:limite]:
-        ultima = ultimas.get(m.id)
-        quando = f"última {ultima:%d/%m/%Y} ({(hoje - ultima).days} dias)" if ultima else "sem visita registrada"
-        igreja = "" if igreja_id else f" ({_nome_igreja(s, m.igreja_id)})"
-        situacao = f" · {m.classificacao.split('. ', 1)[-1]}" if m.classificacao else ""
-        linhas.append(f"• {m.nome}{igreja} — {quando}{situacao}")
-    if not ultimas:
-        linhas.append("\nAinda não há visitas registradas: conta a partir de quando você começar a me contar as visitas.")
-    return "\n".join(linhas)
+    return {"igreja": _nome_igreja(s, igreja_id) if igreja_id else None, "por_igreja": not igreja_id,
+            "ha_visitas": bool(ultimas),
+            "pessoas": [{"id": m.id, "nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id),
+                         "ultima": u.isoformat() if (u := ultimas.get(m.id)) else None,
+                         "dias": (hoje - u).days if u else None,
+                         "situacao": m.classificacao.split(". ", 1)[-1] if m.classificacao else ""} for m in membros]}
+
+
+def sem_visita(s: Session, igreja_id: int | None, hoje: date, limite: int = 15) -> str:
+    return acompanhamento_whatsapp.sem_visita(dados_sem_visita(s, igreja_id, hoje), limite)
 
 
 # ---------------- estudos bíblicos ----------------
@@ -241,46 +247,47 @@ def atualizar_estudo(ctx: Contexto, r: dict) -> str:
     return f"Anotado! 📖 {e.interessado}: lição {e.licao_atual}{total}."
 
 
-def estudos(s: Session) -> str:
+def dados_estudos(s: Session) -> dict:
+    """Estudos bíblicos: os em andamento (ou pausados) e a contagem dos encerrados."""
     todos = list(s.scalars(select(EstudoBiblico).order_by(EstudoBiblico.status, EstudoBiblico.interessado)))
-    abertos = [e for e in todos if e.status in ("ativo", "pausado")]
-    if not todos:
-        return "Nenhum estudo bíblico registrado ainda. Fala assim: \"comecei estudo com o João, série Está Escrito\"."
-    linhas = [f"*Estudos bíblicos* — {len([e for e in abertos if e.status == 'ativo'])} em andamento"]
-    for e in abertos:
-        total = f"/{e.total_licoes}" if e.total_licoes else ""
-        pausa = " (pausado)" if e.status == "pausado" else ""
-        serie = f" · {e.serie}" if e.serie else ""
-        linhas.append(f"• {e.interessado} — lição {e.licao_atual}{total}{serie}{pausa}")
     contagem = Counter(e.status for e in todos)
-    fechados = [f"{n} {nome}" for st, nome in (("concluido", "concluídos"), ("batismo", "para batismo"),
-                                               ("desistiu", "encerrados")) if (n := contagem.get(st))]
-    if fechados:
-        linhas.append("\nAlém disso: " + ", ".join(fechados) + ".")
-    return "\n".join(linhas)
+    return {"total": len(todos), "em_andamento": contagem.get("ativo", 0),
+            "abertos": [{"id": e.id, "interessado": e.interessado, "licao": e.licao_atual,
+                         "total_licoes": e.total_licoes, "serie": e.serie, "status": e.status,
+                         "igreja": _nome_igreja(s, e.igreja_id)}
+                        for e in todos if e.status in ("ativo", "pausado")],
+            "encerrados": {st: contagem.get(st, 0) for st in ("concluido", "batismo", "desistiu")}}
+
+
+def estudos(s: Session) -> str:
+    return acompanhamento_whatsapp.estudos(dados_estudos(s))
 
 
 # ---------------- indicadores ----------------
 
-def relatorio(s: Session, ini: date, fim: date) -> str:
+def dados_relatorio(s: Session, ini: date, fim: date) -> dict:
+    """Relatório pastoral do período: visitas, estudos e membros (cadastro do ACMS)."""
     vs = list(s.scalars(select(Visita).where(Visita.data >= ini, Visita.data <= fim)))
     ests = list(s.scalars(select(EstudoBiblico)))
     membros = list(s.scalars(select(Membro).where(Membro.e_membro)))
-    linhas = [f"📊 *Relatório pastoral — {ini:%d/%m} a {fim:%d/%m/%Y}*", "",
-              f"🏠 *Visitas:* {len(vs)}"]
-    if vs:
-        por_tipo = Counter(v.tipo for v in vs)
-        linhas.append("   " + " · ".join(f"{t}: {n}" for t, n in por_tipo.most_common()))
-        por_igreja = Counter(_nome_igreja(s, v.igreja_id) or "sem igreja" for v in vs)
-        linhas.append("   " + " · ".join(f"{k}: {n}" for k, n in por_igreja.most_common()))
-    novos = [e for e in ests if ini <= e.inicio <= fim]
-    linhas += ["", f"📖 *Estudos bíblicos:* {sum(1 for e in ests if e.status == 'ativo')} em andamento · "
-                   f"{len(novos)} começaram no período · "
-                   f"{sum(1 for e in ests if e.status == 'concluido' and ini <= e.atualizado_em <= fim)} concluídos · "
-                   f"{sum(1 for e in ests if e.status == 'batismo' and ini <= e.atualizado_em <= fim)} para batismo"]
     por_class = Counter((m.classificacao.split(". ", 1)[-1] if m.classificacao else "sem classificação")
                         for m in membros)
-    linhas += ["", f"👥 *Membros (cadastro ACMS):* {len(membros)}",
-               "   " + " · ".join(f"{k}: {n}" for k, n in por_class.most_common())]
-    linhas.append("\n_Dados oficiais: cadastro do ACMS. Visitas e estudos: o que você registrou comigo._")
-    return "\n".join(linhas)
+    return {
+        "inicio": ini.isoformat(), "fim": fim.isoformat(),
+        "visitas": {"total": len(vs),
+                    "por_tipo": [{"tipo": t, "total": n} for t, n in Counter(v.tipo for v in vs).most_common()],
+                    "por_igreja": [{"igreja": k, "total": n} for k, n in
+                                   Counter(_nome_igreja(s, v.igreja_id) or "sem igreja" for v in vs).most_common()]},
+        "estudos": {"em_andamento": sum(1 for e in ests if e.status == "ativo"),
+                    "comecaram": sum(1 for e in ests if ini <= e.inicio <= fim),
+                    "concluidos": sum(1 for e in ests if e.status == "concluido" and ini <= e.atualizado_em <= fim),
+                    "para_batismo": sum(1 for e in ests if e.status == "batismo" and ini <= e.atualizado_em <= fim)},
+        "membros": {"total": len(membros),
+                    "por_classificacao": [{"classificacao": k, "total": n} for k, n in por_class.most_common()]},
+    }
+
+
+def relatorio(s: Session, ini: date, fim: date) -> str:
+    return acompanhamento_whatsapp.relatorio(dados_relatorio(s, ini, fim))
+
+

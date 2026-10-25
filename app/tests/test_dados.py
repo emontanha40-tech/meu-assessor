@@ -138,3 +138,38 @@ def test_membros_pessoa_cargo_contagem_lista_e_aniversarios(s):
     lista = membros.dados_listar(s, sert.id, "", "")
     assert len(lista["pessoas"]) == 47 and sem_formatacao(lista)
     assert "… e mais 7." in membros_whatsapp.listar(lista)
+
+
+def test_visitas_e_estudos(s, monkeypatch):
+    from datetime import date
+
+    from cryptography.fernet import Fernet
+
+    from assessor.agentes import acompanhamento as ac
+    from assessor.config import get_settings
+    from assessor.models import EstudoBiblico, Visita
+    from assessor.seguranca import cifrar
+    get_settings.cache_clear()
+    monkeypatch.setenv("SECRET_KEY", Fernet.generate_key().decode())
+    try:
+        ana = s.scalar(select(Membro).filter_by(nome="Ana Lima"))
+        s.add_all([Visita(data=date(2026, 10, 10), membro_id=ana.id, pessoa=ana.nome, igreja_id=ana.igreja_id,
+                          tipo="enfermo", resumo="Visita no hospital", detalhes_cifrados=cifrar("exame marcado"),
+                          origem="texto"),
+                   EstudoBiblico(interessado="Carlos Interessado", serie="Está Escrito", licao_atual=3,
+                                 total_licoes=20, inicio=date(2026, 10, 1), atualizado_em=date(2026, 10, 20))])
+        s.commit()
+        v = ac.dados_visitas_periodo(s, date(2026, 10, 1), date(2026, 10, 25))
+        assert sem_formatacao(v) and v["total"] == 1 and v["visitas"][0]["tem_detalhes"] is True
+        assert "exame marcado" not in json.dumps(v, ensure_ascii=False)  # a lista nunca traz o detalhe sigiloso
+        det = ac.dados_detalhes_visita(s, v["visitas"][0]["id"])
+        assert det["restrito"] is True and det["detalhes"] == "exame marcado"
+        sv = ac.dados_sem_visita(s, None, date(2026, 10, 25))
+        assert sv["pessoas"][-1] == {"id": ana.id, "nome": "Ana Lima", "igreja": "Sertaneja", "ultima": "2026-10-10",
+                                     "dias": 15, "situacao": "Frequente"}  # visitada por último fica no fim
+        e = ac.dados_estudos(s)
+        assert sem_formatacao(e) and e["em_andamento"] == 1 and e["abertos"][0]["licao"] == 3
+        r = ac.dados_relatorio(s, date(2026, 10, 1), date(2026, 10, 31))
+        assert r["visitas"]["por_tipo"] == [{"tipo": "enfermo", "total": 1}] and r["estudos"]["comecaram"] == 1
+    finally:
+        get_settings.cache_clear()
