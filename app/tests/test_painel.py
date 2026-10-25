@@ -210,3 +210,28 @@ def test_comunhao_mostra_as_duas_contas(s):
     r = painel.ficha_igreja(s, s.scalar(select(Igreja).filter_by(nome="Sertaneja")), HOJE)
     assert ("   • Comunhão: 44% diária, dos batizados (Integrados) · 0% 0pts de quem responde a chamada (C1S1)"
             in r)
+
+
+def test_numeros_ficam_ligados_a_igreja_do_cadastro(s):
+    from assessor.models import IndicadorValor
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    linhas = list(s.scalars(select(IndicadorValor).filter_by(escopo="igreja", igreja="Sertaneja")))
+    assert linhas and all(v.igreja_id == sert.id for v in linhas)
+    assert all(v.igreja_id is None for v in s.scalars(select(IndicadorValor).filter_by(escopo="distrito")))
+
+
+def test_igreja_de_mesmo_nome_nao_se_confunde(s):
+    # a ficha acha os números pela ligação, não pelo nome: uma igreja nova com o mesmo nome fica sem eles
+    from assessor.models import IndicadorValor
+    outra = Igreja(nome="Sertaneja")
+    s.add(outra)
+    s.commit()
+    assert painel.dados_ficha_igreja(s, outra, HOJE)["c1s1"] is None
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja").order_by(Igreja.id))
+    assert painel.dados_ficha_igreja(s, sert, HOJE)["c1s1"]["geral"]["pontos"] == 509
+    # e uma leitura nova com nome ambíguo não adivinha: fica sem ligação e o assessor avisa
+    leitura = {"periodo": "2026-10", "boletim": "bim", "origem": "x",
+               "igrejas": [{"nome": "Sertaneja", "indicadores": {"dizimistas": {"valor": 50}}}]}
+    leituras.gravar(s, leitura)
+    v = s.scalar(select(IndicadorValor).filter_by(periodo="2026-10", escopo="igreja"))
+    assert v.igreja_id is None and leituras.igrejas_sem_cadastro(s, leitura) == ["Sertaneja"]

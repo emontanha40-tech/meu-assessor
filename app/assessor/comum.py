@@ -44,11 +44,13 @@ def normalizar(t: str) -> str:
 
 
 def igreja_por_nome(s: Session, nome: str) -> Igreja | None:
-    """A igreja do cadastro com esse nome (sem diferença de acento ou maiúscula)."""
+    """A igreja do cadastro com esse nome (sem diferença de acento ou maiúscula). Com duas de mesmo nome
+    (ex.: "Central" em distritos diferentes), não adivinha: devolve None."""
     alvo = normalizar(nome or "")
     if not alvo:
         return None
-    return next((i for i in s.scalars(select(Igreja)) if normalizar(i.nome) == alvo), None)
+    achadas = [i for i in s.scalars(select(Igreja)) if normalizar(i.nome) == alvo]
+    return achadas[0] if len(achadas) == 1 else None
 
 
 def buscar_por_nome(s: Session, nome: str) -> list[Membro]:

@@ -94,13 +94,14 @@ def _membros(s: Session, igreja_id: int | None) -> list[Membro]:
     return list(s.scalars(q))
 
 
-def _oficiais(s: Session, boletim: str, igreja: str) -> dict[str, IndicadorValor]:
+def _oficiais(s: Session, boletim: str, igreja: Igreja | None) -> dict[str, IndicadorValor]:
+    """Os números oficiais do último mês de uma igreja (pela ligação com o cadastro) ou do distrito (None)."""
     p = periodo_oficial(s, boletim)
     if p is None:
         return {}
-    escopo = "igreja" if igreja else "distrito"
-    return {v.indicador: v for v in s.scalars(select(IndicadorValor).filter_by(
-        boletim=boletim, periodo=p, escopo=escopo, igreja=igreja, fonte="oficial"))}
+    q = select(IndicadorValor).filter_by(boletim=boletim, periodo=p, fonte="oficial")
+    q = q.filter_by(escopo="igreja", igreja_id=igreja.id) if igreja else q.filter_by(escopo="distrito", igreja="")
+    return {v.indicador: v for v in s.scalars(q)}
 
 
 def _cadastro(s: Session, igreja_id: int | None, hoje: date) -> dict:
@@ -210,7 +211,7 @@ def _cruzamentos(s: Session, igreja_id: int | None, of_c1s1: dict[str, Indicador
 
 def dados_ficha_igreja(s: Session, igreja: Igreja, hoje: date) -> dict:
     """Tudo de uma igreja, só dados (sem texto do WhatsApp): serve ao grupo e ao aplicativo."""
-    of_c, of_b = _oficiais(s, "c1s1", igreja.nome), _oficiais(s, "bim", igreja.nome)
+    of_c, of_b = _oficiais(s, "c1s1", igreja), _oficiais(s, "bim", igreja)
     rec = _recencia(s)
     return {
         "igreja": {"id": igreja.id, "nome": igreja.nome},
@@ -250,7 +251,7 @@ def dados_distrito(s: Session, hoje: date) -> dict:
     rec = _recencia(s)
     for i in s.scalars(select(Igreja).order_by(Igreja.nome)):
         ms = _membros(s, i.id)
-        oc, ob = _oficiais(s, "c1s1", i.nome), _oficiais(s, "bim", i.nome)
+        oc, ob = _oficiais(s, "c1s1", i), _oficiais(s, "bim", i)
         reg = _regulares(s, i.id, "dizimo")
         igrejas.append({
             "id": i.id, "nome": i.nome, "membros": len(ms),
@@ -264,8 +265,8 @@ def dados_distrito(s: Session, hoje: date) -> dict:
             "dizimo_recorrentes": reg["recorrentes"] if reg else None,
         })
     return {
-        "c1s1_geral": _geral(_oficiais(s, "c1s1", "").get("geral")),
-        "bim_geral": _geral(_oficiais(s, "bim", "").get("geral")),
+        "c1s1_geral": _geral(_oficiais(s, "c1s1", None).get("geral")),
+        "bim_geral": _geral(_oficiais(s, "bim", None).get("geral")),
         "cadastro": _cadastro(s, None, hoje),
         "fidelidade": _fidelidade(s, None),
         "igrejas": igrejas,
@@ -302,7 +303,7 @@ def dados_indicador(s: Session, codigo: str, igreja: Igreja | None) -> dict:
     for b in boletins:
         if codigo not in {i.codigo for i in CATALOGO[b]}:
             continue
-        v = _oficiais(s, b, igreja.nome if igreja else "").get(codigo)
+        v = _oficiais(s, b, igreja).get(codigo)
         if v is None or v.valor is None:
             continue
         if d["fontes"] and codigo in MESMA_DEFINICAO:
@@ -311,8 +312,8 @@ def dados_indicador(s: Session, codigo: str, igreja: Igreja | None) -> dict:
         if igreja is None:  # no distrito, mostra também por igreja
             linhas = s.scalars(select(IndicadorValor).filter_by(boletim=b, periodo=v.periodo, escopo="igreja",
                                                                 indicador=codigo, fonte="oficial"))
-            por = [{"igreja": x.igreja, "valor": x.valor}
-                   for x in sorted((x for x in linhas if x.valor is not None), key=lambda x: -x.valor)]
+            por = [{"igreja": x.igreja, "igreja_id": x.igreja_id, "valor": x.valor}
+                   for x in sorted((x for x in linhas if x.valor is not None), key=lambda x: (-x.valor, x.igreja))]
         d["fontes"].append({"boletim": b, "periodo": v.periodo, "valor": v.valor,
                             "base": DEFINICOES.get(codigo, {}).get(b), "pessoas": v.pessoas, "pontos": v.pontos,
                             "meta": v.meta, "crescimento": v.crescimento, "por_igreja": por})

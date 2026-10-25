@@ -45,3 +45,9 @@ def test_buscar_por_nome(s):
     assert [m.nome for m in comum.buscar_por_nome(s, "Joa")] == ["Joana Lima", "Joaquim da Silva"]
     assert [m.nome for m in comum.buscar_por_nome(s, "joaquim da silva")] == ["Joaquim da Silva"]
     assert comum.buscar_por_nome(s, "de") == []
+
+
+def test_igreja_de_nome_repetido_nao_adivinha(s):
+    s.add(Igreja(nome="Uraí"))
+    s.commit()
+    assert comum.igreja_por_nome(s, "Uraí") is None

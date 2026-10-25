@@ -99,6 +99,9 @@ class IndicadorValor(Base):
     indicador: Mapped[str] = mapped_column(String(30))  # código do catálogo (dizimistas, comunhao, geral…)
     escopo: Mapped[str] = mapped_column(String(10), default="distrito")
     igreja: Mapped[str] = mapped_column(String(80), default="")  # nome como vem do Power BI ("" = distrito)
+    # A igreja do cadastro (preenchida ao gravar, pelo nome): as consultas usam esta ligação, e não o nome,
+    # para que igrejas de nome igual em distritos diferentes não se confundam (mudança de distrito em 2027).
+    igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"), nullable=True, index=True)
     valor: Mapped[float | None] = mapped_column(Float, nullable=True)  # % (ou pontos, no "geral")
     pessoas: Mapped[int | None] = mapped_column(Integer, nullable=True)
     crescimento: Mapped[float | None] = mapped_column(Float, nullable=True)  # % sobre o mesmo mês do ano anterior

@@ -114,17 +114,17 @@ def ultimo_periodo(s: Session, igreja_id: int | None = None) -> str | None:
     return s.scalar(q)
 
 
-def _pelo_powerbi(s: Session, igreja: str) -> dict | None:
-    """Presença e participação da igreja no Integrados (Power BI), quando não há a lista do Minha ES."""
+def _pelo_powerbi(s: Session, igreja: Igreja | None) -> dict | None:
+    """Presença e participação da igreja (pela ligação com o cadastro) ou do distrito (None) no Integrados."""
     q = select(IndicadorValor).where(IndicadorValor.boletim == "bim", IndicadorValor.fonte == "oficial",
-                                     IndicadorValor.igreja == igreja,
                                      IndicadorValor.indicador.in_(("presenca_es", "participacao_es")))
+    q = q.where(IndicadorValor.igreja_id == igreja.id) if igreja else q.where(IndicadorValor.escopo == "distrito")
     vals = list(s.scalars(q))
     if not vals:
         return None
     periodo = max(v.periodo for v in vals)
     por = {v.indicador: v.valor for v in vals if v.periodo == periodo}
-    return {"tipo": "igreja_powerbi", "igreja": igreja, "periodo": periodo,
+    return {"tipo": "igreja_powerbi", "igreja": igreja.nome if igreja else "", "periodo": periodo,
             "presenca": por.get("presenca_es"), "participacao": por.get("participacao_es")}
 
 
@@ -144,7 +144,7 @@ def _distrito_por_igreja(s: Session) -> dict | None:
     return {"tipo": "distrito_powerbi", "periodo": periodo,
             "distrito": {"presenca": dist.get("presenca_es"), "participacao": dist.get("participacao_es")},
             "igrejas": [{"nome": n, "presenca": por[n].get("presenca_es"), "participacao": por[n].get("participacao_es")}
-                        for n in sorted(por, key=lambda n: -(por[n].get("presenca_es") or 0))],
+                        for n in sorted(por, key=lambda n: (-(por[n].get("presenca_es") or 0), n))],
             "com_lista": sorted({s.get(Igreja, i).nome for i in s.scalars(select(PresencaES.igreja_id).distinct())
                                  if i})}
 
@@ -156,8 +156,8 @@ def dados_resumo(s: Session, igreja_id: int | None) -> dict:
         return por_igreja
     periodo = ultimo_periodo(s, igreja_id)
     if periodo is None:
-        onde = s.get(Igreja, igreja_id).nome if igreja_id else "o distrito"
-        return _pelo_powerbi(s, onde if igreja_id else "") or {"tipo": "sem_dados", "onde": onde}
+        igreja = s.get(Igreja, igreja_id) if igreja_id else None
+        return _pelo_powerbi(s, igreja) or {"tipo": "sem_dados", "onde": igreja.nome if igreja else "o distrito"}
     q = select(PresencaES).where(PresencaES.periodo == periodo)
     if igreja_id:
         q = q.where(PresencaES.igreja_id == igreja_id)

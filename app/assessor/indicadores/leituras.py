@@ -18,6 +18,7 @@ import sys
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assessor.comum import igreja_por_nome
 from assessor.indicadores import boletim_whatsapp
 from assessor.indicadores.catalogo import CATALOGO, indicador
 from assessor.indicadores.catalogo import pontos as pontos_formula
@@ -26,11 +27,12 @@ from assessor.models import IndicadorValor
 CAMPOS = ("valor", "pessoas", "crescimento", "pontos", "meta", "monte", "nivel", "variacao_mes", "variacao_12m")
 
 
-def _gravar_linha(s: Session, chave: dict, dados: dict, origem: str) -> None:
+def _gravar_linha(s: Session, chave: dict, dados: dict, origem: str, igreja_id: int | None = None) -> None:
     linha = s.scalar(select(IndicadorValor).filter_by(**chave))
     if linha is None:
         linha = IndicadorValor(**chave)
         s.add(linha)
+    linha.igreja_id = igreja_id
     for campo in CAMPOS:
         if campo in dados and dados[campo] is not None:
             setattr(linha, campo, dados[campo])
@@ -46,18 +48,24 @@ def gravar(s: Session, leitura: dict) -> int:
     blocos += [("igreja", ig["nome"], ig) for ig in leitura.get("igrejas", [])]
     for escopo, igreja, bloco in blocos:
         base = {"periodo": periodo, "boletim": boletim, "escopo": escopo, "igreja": igreja, "fonte": "oficial"}
+        cad = igreja_por_nome(s, igreja) if escopo == "igreja" else None
         if bloco.get("geral"):
             geral = dict(bloco["geral"])
             geral.setdefault("valor", geral.get("pontos"))
-            _gravar_linha(s, {**base, "indicador": "geral"}, geral, origem)
+            _gravar_linha(s, {**base, "indicador": "geral"}, geral, origem, cad.id if cad else None)
             n += 1
         for codigo, dados in (bloco.get("indicadores") or {}).items():
             if indicador(boletim, codigo) is None:
                 raise ValueError(f"indicador desconhecido no {boletim}: {codigo}")
-            _gravar_linha(s, {**base, "indicador": codigo}, dados, origem)
+            _gravar_linha(s, {**base, "indicador": codigo}, dados, origem, cad.id if cad else None)
             n += 1
     s.commit()
     return n
+
+
+def igrejas_sem_cadastro(s: Session, leitura: dict) -> list[str]:
+    """Nomes de igreja da leitura que não batem com nenhuma igreja do cadastro (ficam fora da ficha da igreja)."""
+    return [ig["nome"] for ig in leitura.get("igrejas", []) if igreja_por_nome(s, ig["nome"]) is None]
 
 
 def _anterior(periodo: str) -> str:
@@ -101,7 +109,7 @@ def dados_resumo(s: Session, periodo: str, boletim: str) -> dict | None:
     d["mais_pontos_a_ganhar"] = [{"codigo": k, "nome": nomes[k], "pontos": p, "pela_formula": k in calculados}
                                  for k, p in sorted(pts_por.items(), key=lambda kv: kv[1])[:3]]
     igrejas = [v for v in _linhas(s, periodo, boletim, "igreja") if v.indicador == "geral"]
-    d["igrejas"] = [{"nome": v.igreja, "pontos": v.pontos, "monte": v.monte, "nivel": v.nivel,
+    d["igrejas"] = [{"nome": v.igreja, "igreja_id": v.igreja_id, "pontos": v.pontos, "monte": v.monte, "nivel": v.nivel,
                      "variacao_mes": v.variacao_mes}
                     for v in sorted(igrejas, key=lambda v: (-(v.pontos or 0), -(v.nivel or 0), v.igreja))]
     d["comunhao_missao_zeradas"] = sorted({v.igreja for v in _linhas(s, periodo, boletim, "igreja")
@@ -138,6 +146,8 @@ def main(argv: list[str]) -> None:
         n = gravar(s, leitura)
         texto = resumo(s, leitura["periodo"], leitura["boletim"])
         print(f"{n} números gravados.\n\n{texto}")
+        if faltam := igrejas_sem_cadastro(s, leitura):
+            print(f"\n⚠️ Igrejas do Power BI sem par no cadastro (confira o nome): {', '.join(faltam)}")
         if "--enviar" in argv and texto:
             enviar(s, obter_canal(), get_settings().grupo_id, texto)
             print("\n(enviado ao grupo)")

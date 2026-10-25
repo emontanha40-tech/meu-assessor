@@ -94,7 +94,8 @@ def test_indicador(s):
     assert sem_formatacao(d)
     f = d["fontes"][0]
     assert (f["boletim"], f["valor"], f["pessoas"], f["meta"]) == ("bim", 47, 133, 46)
-    assert f["por_igreja"] == [{"igreja": "Uraí", "valor": 62}, {"igreja": "Sertaneja", "valor": 46}]
+    assert f["por_igreja"] == [{"igreja": "Uraí", "igreja_id": 2, "valor": 62},
+                              {"igreja": "Sertaneja", "igreja_id": 1, "valor": 46}]
     assert painel.dados_indicador(s, "inventado", None)["nome"] is None
 
 
