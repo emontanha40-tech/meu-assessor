@@ -61,9 +61,12 @@ def test_ficha_da_igreja_cruza_acms_powerbi_e_grupo(s):
     r = painel.ficha_igreja(s, sert, HOJE)
     assert "👥 *9 membros* (ACMS): 8 frequentes · 1 a resgatar" in r
     assert "3 de 10 a 30 anos · 1 batizados nos últimos 12 meses · 1 com cargo · 3 aniversariantes em outubro" in r
-    assert "🏔️ *7Mount (C1S1): 509 pts · Monte Moriá* (+21 no mês)" in r
-    assert "Mais pontos a ganhar: Comunhão (0), Membros engajados (735), Dizimistas mês (877)" in r
-    assert "📘 *Integrados na Missão*: nível 4" in r
+    assert "🏔️ *7Mount*: C1S1 *509 pts · Monte Moriá* (+21 no mês) · Integrados nível 4" in r
+    assert "o que se repete nos dois boletins vale o mais atualizado: Integrados de 16/10)" in r
+    assert "   • Dizimistas mês: 46%\n" in r  # o mesmo indicador aparece uma vez, do boletim mais novo
+    assert "45,7%" not in r
+    assert "   • Membros engajados: 48,8% (5) 735pts" in r  # só o C1S1 tem: fica o dele
+    assert "Mais pontos a ganhar (C1S1): Comunhão (0), Membros engajados (735), Dizimistas mês (877)" in r
     assert "8 frequentes no ACMS e 5 engajados no Power BI: cerca de 3 frequentes" in r
     assert "Comunhão em 0% com 8 frequentes" in r
     assert "1 visitas em outubro · 0 estudos ativos · 8 membros sem visita nos últimos 90 dias" in r
@@ -84,7 +87,8 @@ def test_visao_do_distrito(s):
 
 def test_indicador_no_distrito_mostra_por_igreja(s):
     r = painel.consultar_indicador(s, "dizimistas", None)
-    assert "• Boletim Estratégico (C1S1) (set/2026): *48%* · 137 pessoas · 962 pts" in r
+    assert "• Boletim Integrados na Missão (set/2026): *47%*" in r  # o mais atualizado (16/10)
+    assert "Boletim Estratégico" not in r  # o mesmo número repetido do C1S1 não aparece
     assert "Uraí 62% · Sertaneja 46%" in r
     assert "Não conheço esse indicador" in painel.consultar_indicador(s, "inventado", None)
 
@@ -154,3 +158,55 @@ def test_igreja_citada_na_frase_quando_a_ia_esquece():
     assert _igreja_citada("como está a ES de Urai?", igrejas) == "Uraí"
     assert _igreja_citada("presença na ES por igreja", igrejas) == ""
     assert _igreja_citada("uma nova lista da vila", igrejas) == ""
+
+
+def test_dados_da_ficha_sem_texto_do_whatsapp(s):
+    import json
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    d = painel.dados_ficha_igreja(s, sert, HOJE)
+    json.dumps(d)  # o aplicativo recebe exatamente isto
+    assert d["igreja"] == {"id": sert.id, "nome": "Sertaneja"}
+    assert d["cadastro"]["membros"] == 9 and d["cadastro"]["classes"]["frequentes"] == 8
+    assert d["cadastro"]["classes"]["a_resgatar"] == 1 and d["cadastro"]["com_cargo"] == 1
+    assert d["c1s1"]["geral"] == {"pontos": 509, "monte": "Monte Moriá", "nivel": None, "variacao_mes": 21}
+    assert [i["codigo"] for i in d["c1s1"]["mais_pontos_a_ganhar"]] == ["comunhao", "engajados", "dizimistas"]
+    assert d["bim"]["geral"]["nivel"] == 4
+    assert {"tipo": "frequentes_sem_engajar", "frequentes": 8, "engajados": 5, "falta": 3} in d["cruzamentos"]
+    assert d["acompanhamento"]["visitas_mes"] == 1
+    assert d["referencias"]["acms"] == "2026-10-24"
+    assert not any(c in json.dumps(d, ensure_ascii=False) for c in ("*", "⛪", "📅"))  # nada de formatação
+
+
+def test_dados_do_distrito_uma_linha_por_igreja(s):
+    import json
+    d = painel.dados_distrito(s, HOJE)
+    json.dumps(d)
+    assert [i["nome"] for i in d["igrejas"]] == ["Sertaneja", "Uraí"]
+    sert, ura = d["igrejas"]
+    assert (sert["membros"], sert["frequentes"], sert["no_c1s1"], sert["c1s1_pontos"]) == (9, 8, True, 509)
+    assert (ura["no_c1s1"], ura["c1s1_pontos"], ura["dizimistas"]) == (False, None, 62)
+    assert d["c1s1_geral"]["pontos"] == 493 and d["cadastro"]["membros"] == 10
+
+
+def test_indicador_repetido_segue_o_boletim_mais_atualizado(s):
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    # em novembro o C1S1 de outubro sai antes do Integrados: aí o C1S1 passa a valer
+    leituras.gravar(s, {"periodo": "2026-10", "boletim": "c1s1", "origem": "Power BI C1S1, atualizado em 09/11/2026",
+                        "distrito": {"indicadores": {"dizimistas": {"valor": 50}}},
+                        "igrejas": [{"nome": "Sertaneja", "indicadores": {"dizimistas": {"valor": 51.2, "pessoas": 22},
+                                                                          "comunhao": {"valor": 55}}}]})
+    d = painel.dados_ficha_igreja(s, sert, HOJE)
+    diz = next(i for i in d["indicadores"] if i["codigo"] == "dizimistas")
+    assert [(f["boletim"], f["valor"]) for f in diz["fontes"]] == [("c1s1", 51.2)]
+    assert d["mais_atualizado"] == {"boletim": "c1s1", "periodo": "2026-10", "atualizado": "2026-11-09"}
+    r = painel.consultar_indicador(s, "dizimistas", None)
+    assert "• Boletim Estratégico (C1S1) (out/2026): *50%*" in r and "Integrados" not in r.split("\n")[1]
+
+
+def test_comunhao_mostra_as_duas_contas(s):
+    leituras.gravar(s, {"periodo": "2026-09", "boletim": "bim", "origem": "Power BI BIM, atualizado em 16/10/2026",
+                        "igrejas": [{"nome": "Sertaneja", "indicadores": {"dizimistas": {"valor": 46},
+                                                                          "comunhao": {"valor": 44}}}]})
+    r = painel.ficha_igreja(s, s.scalar(select(Igreja).filter_by(nome="Sertaneja")), HOJE)
+    assert ("   • Comunhão: 44% diária, dos batizados (Integrados) · 0% 0pts de quem responde a chamada (C1S1)"
+            in r)

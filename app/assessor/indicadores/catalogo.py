@@ -45,6 +45,16 @@ CATALOGO: dict[str, tuple[Indicador, ...]] = {
 }
 
 
+ROTULOS = {"c1s1": "C1S1", "bim": "Integrados"}
+
+# Mesmo indicador nos dois boletins (conferido em set/2026: diferença só de data da foto). Na visão unificada
+# aparece uma vez, com o número do boletim mais atualizado.
+MESMA_DEFINICAO = frozenset({"dizimistas", "ofertantes", "b_quant"})
+
+# Mesmo nome, conta diferente: aparecem os dois números, cada um com a sua base.
+DEFINICOES = {"comunhao": {"c1s1": "de quem responde a chamada", "bim": "diária, dos batizados"}}
+
+
 def indicador(boletim: str, codigo: str) -> Indicador | None:
     return next((i for i in CATALOGO.get(boletim, ()) if i.codigo == codigo), None)
 
