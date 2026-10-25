@@ -196,3 +196,19 @@ def test_financas_do_dia_e_do_mes(s):
                                                                                 "valor": "180.10"}
     assert "saldo *R$ 4.669,55*" in registro_whatsapp.ontem(d)
     assert registro.dados_mes(s, date(2026, 9, 30)) is None  # mês sem lançamentos
+
+
+def test_situacao_das_leituras_e_status(s):
+    from datetime import date
+
+    from assessor.indicadores import lembrete
+    from assessor.processamento import dados_status
+    d = lembrete.dados_leituras(s, date(2026, 10, 25))
+    assert sem_formatacao(d) and d["periodo"] == "2026-09"
+    por = {b["codigo"]: b for b in d["boletins"]}
+    assert por["bim"]["ja_lido"] is True and por["c1s1"]["ja_lido"] is False  # o fixture só gravou o Integrados
+    assert por["c1s1"]["dia_esperado"] == 9 and por["c1s1"]["ultimo_aviso"] is None
+    lembrete.marcar(s, lembrete.BOLETINS[0], date(2026, 10, 9))
+    assert lembrete.dados_leituras(s, date(2026, 10, 25))["boletins"][0]["ultimo_aviso"] == "2026-10-09"
+    st = dados_status(s, None, False)
+    assert sem_formatacao(st) and st["ia"] is False and st["mensagens_recebidas"] == 0

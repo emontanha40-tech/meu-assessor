@@ -46,8 +46,11 @@ As consultas são feitas em duas partes, para que o WhatsApp e o futuro aplicati
 
 | Parte | O que faz | Exemplos |
 |---|---|---|
-| `dados_*` | Consulta o banco e devolve **só dados** (dicionários prontos para JSON, sem asterisco nem emoji) | `painel.dados_ficha_igreja`, `painel.dados_distrito`, `painel.dados_indicador`, `fidelidade.dados_por_igreja`, `fidelidade.dados_pessoa`, `escola_sabatina.dados_resumo`, `escola_sabatina.dados_revisar_classificacao`, `leituras.dados_resumo` |
-| `*_whatsapp.py` | Só formatação: transforma os dados no texto do grupo, sem acessar o banco | `painel_whatsapp`, `fidelidade_whatsapp`, `escola_sabatina_whatsapp`, `boletim_whatsapp` |
+| `dados_*` | Consulta o banco e devolve **só dados** (dicionários prontos para JSON, sem asterisco nem emoji) | `painel.dados_ficha_igreja`, `painel.dados_distrito`, `painel.dados_indicador`, `fidelidade.dados_por_igreja`, `fidelidade.dados_pessoa`, `escola_sabatina.dados_resumo`, `escola_sabatina.dados_revisar_classificacao`, `leituras.dados_resumo`, `membros.dados_pessoa`, `dados_por_cargo`, `dados_contar`, `dados_listar`, `dados_aniversarios_mes`, `acompanhamento.dados_visitas_periodo`, `dados_sem_visita`, `dados_estudos`, `dados_relatorio`, `dados_detalhes_visita` 🔒, `aniversarios.dados_lista_do_dia`, `dados_semana`, `agenda.dados_consulta`, `dados_resumo_dia`, `servico.dados_por_dia`, `registro.dados_ontem`, `dados_mes`, `lembrete.dados_leituras`, `processamento.dados_status`, `automacoes.dados_painel`, `custos.dados_custos` |
+| `*_whatsapp.py` | Só formatação: transforma os dados no texto do grupo, sem acessar o banco | `painel_whatsapp`, `fidelidade_whatsapp`, `escola_sabatina_whatsapp`, `boletim_whatsapp`, `membros_whatsapp`, `acompanhamento_whatsapp`, `aniversarios_whatsapp`, `agenda_whatsapp`, `registro_whatsapp`, `lembrete_whatsapp`, `status_whatsapp`, `automacoes_whatsapp`, `custos_whatsapp` |
+
+Desde 25/10/2026 **todas as consultas** têm a parte de dados (etapa B do plano do Pastor One). As ações (anotar, enviar,
+pausar, criar compromisso) continuam nos agentes e serão expostas ao aplicativo com confirmação.
 
 As funções antigas (`ficha_igreja`, `visao_distrito`, `por_igreja`…) continuam com o mesmo nome e resultado:
 chamam `dados_*` e depois o texto. Um aplicativo novo é só mais uma "porta de saída" sobre os mesmos `dados_*`.

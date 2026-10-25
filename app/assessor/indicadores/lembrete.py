@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assessor.comum import MESES
+from assessor.indicadores import lembrete_whatsapp
 from assessor.models import IndicadorValor, Preferencia
 
 REPETIR_DIAS = 2
@@ -53,20 +54,14 @@ def ja_lido(s: Session, b: Boletim, hoje: date) -> bool:
                                                         fonte="oficial").limit(1)) is not None
 
 
+def dados_lembrete(b: Boletim, hoje: date, repeticao: bool = False) -> dict:
+    ano, mes = _periodo_fechado(hoje)
+    return {"codigo": b.codigo, "nome": b.nome, "assunto_email": b.assunto_email, "dia": b.dia,
+            "periodo": f"{ano}-{mes:02d}", "repeticao": repeticao}
+
+
 def texto(b: Boletim, hoje: date, repeticao: bool = False) -> str:
-    if repeticao:
-        return (f"🔁 *Lembrete: {b.nome}*\nAinda não lemos os números de *{mes_fechado(hoje)}*. Quando puder, abra "
-                "o Claude no PC e me chame: *vamos ler os indicadores*. Confira também se chegou no seu e-mail da "
-                f"igreja o \"{b.assunto_email}\" (fica fixado no topo e sinalizado).")
-    return (f"📊 *Indicadores do Power BI — {b.nome}*\n"
-            f"Pelo ciclo que observamos, os números de *{mes_fechado(hoje)}* devem ter saído "
-            f"(costuma atualizar por volta do dia {b.dia}). No seu e-mail da igreja deve ter chegado "
-            f"\"{b.assunto_email}\".\n\n"
-            "Para lermos juntos, como da última vez:\n"
-            "1. Abra o Claude no PC, no projeto Meu Assessor, e me chame: *vamos ler os indicadores*.\n"
-            "2. Deixe o Power BI aberto e logado com a sua conta da igreja no navegador do Claude.\n"
-            "3. Se puder, exporte do ACMS o CSV de membros atualizado, para eu cruzar com o Power BI.\n\n"
-            "Eu leio os indicadores, os pontos do 7Mount, a tabela por igreja e comparo com o mês anterior.")
+    return lembrete_whatsapp.lembrete(dados_lembrete(b, hoje, repeticao))
 
 
 def _ultimo_aviso(s: Session, b: Boletim) -> date | None:
@@ -101,3 +96,11 @@ def marcar(s: Session, b: Boletim, hoje: date) -> None:
         s.add(pref)
     pref.valor = hoje.isoformat()
     s.commit()
+
+
+def dados_leituras(s: Session, hoje: date) -> dict:
+    """Situação da leitura mensal de cada boletim (para a tela "Leitura mensal" do aplicativo)."""
+    ano, mes = _periodo_fechado(hoje)
+    return {"periodo": f"{ano}-{mes:02d}", "boletins": [
+        {"codigo": b.codigo, "nome": b.nome, "dia_esperado": b.dia, "ja_lido": ja_lido(s, b, hoje),
+         "ultimo_aviso": u.isoformat() if (u := _ultimo_aviso(s, b)) else None} for b in BOLETINS]}

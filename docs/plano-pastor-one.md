@@ -40,7 +40,7 @@ serviços dele; 3) integração completa (WhatsApp atualiza o que o app mostra; 
 | Agenda Google, rotina, pausas, agenda ANP | ✅ | `agenda/`, `anp/`, testes `test_agenda`, `test_anp`, `test_pausas` | Tela Agenda (falta separar dados do texto) |
 | Agendador (resumo, aniversários, lembretes) | ✅ funciona, ⚠️ sem histórico de execução | `agendador.py` (só log; "já feito hoje" em `preferencia`) | Central de automações precisa do controle operacional |
 | Coordenador de IA (intenções → agentes) | ✅ | `coordenador.py`, `membros.py` | Assistente de IA do app usa o mesmo coordenador |
-| Membros (pessoa, cargo, listas), visitas/estudos, aniversários, registros | ✅ funcionam, ⚠️ só devolvem texto do WhatsApp | `membros.pessoa`, `acompanhamento.*`, `aniversarios.*` | Precisam da separação `dados_*` (como na etapa 3) |
+| Membros (pessoa, cargo, listas), visitas/estudos, aniversários, agenda, registros, lembretes, status | ✅ separados em `dados_*` (etapa B, 25/10/2026) | `membros.dados_*`, `acompanhamento.dados_*`, `aniversarios.dados_*`, `agenda.dados_*`, `registro.dados_*` | **Direto** |
 | Geração de PDF | ❌ não existe | só leitura de PDF (`pdfplumber`) | Peça nova |
 | Custo da IA | ❌ não registrado | `ia/provedor.py` não guarda `usage` | Peça nova (monitorar custos) |
 | API para app e login | ❌ não existe | rotas atuais: `/health`, `/webhook/evolution`, OAuth | Peça nova (fase pessoal) |
@@ -166,8 +166,8 @@ Cada etapa termina com testes, commit, conferência no grupo (o WhatsApp continu
 
 | Etapa | Entrega | Critério de aceitação | Complexidade |
 |---|---|---|---|
-| **A. Meu Assessor estável** | (1) controle operacional das automações (tabela de execuções, falhas, nova tentativa, sem duplicidade, pausar/reexecutar) e a matriz de automações; (2) registro do custo da IA; (3) gravar com o pastor os 12 meses anteriores do Power BI | cada rotina com histórico consultável; custo por dia/mês; indicadores de out/2025 a set/2026 no banco | média |
-| **B. Separar o resto em `dados_*`** | membros, visitas/estudos, aniversários, agenda, registros, lembretes, saúde | respostas reais idênticas antes e depois (mesma prova da etapa 3) | média |
+| **A. Meu Assessor estável** (itens 1 e 2 ✅ em 25/10/2026; item 3 aguarda sessão com o pastor) | (1) controle operacional das automações (tabela de execuções, falhas, nova tentativa, sem duplicidade, pausar/reexecutar) e a matriz de automações; (2) registro do custo da IA; (3) gravar com o pastor os 12 meses anteriores do Power BI | cada rotina com histórico consultável; custo por dia/mês; indicadores de out/2025 a set/2026 no banco | média |
+| **B. Separar o resto em `dados_*`** ✅ | membros, visitas/estudos, aniversários, agenda, registros, lembretes, saúde | respostas reais idênticas antes e depois (mesma prova da etapa 3) — **concluída em 25/10/2026** | média |
 | **C. API v1 + login** | `/api/v1` só leitura, login senha + código de 6 dígitos, auditoria do 🔒, só neste PC | cada rota = mesmo dado do WhatsApp; sem login = 401; 🔒 auditado | média |
 | **D. Pastor One v0 com dados de teste** | PWA com Visão geral, Igrejas, Indicadores, Mordomia, ES; banco de demonstração separado, com dados fictícios marcados | validação da seção 9 | média/alta |
 | **E. Conectar dados reais** | o mesmo app apontado para o banco real (só o pastor, neste PC) | números iguais ao grupo; nenhum dado fictício visível | baixa |

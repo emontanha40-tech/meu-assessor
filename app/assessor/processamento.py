@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from assessor import status_whatsapp
 from assessor.agentes import institucional
 from assessor.agentes.base import Contexto
 from assessor.agentes.coordenador import coordenar
@@ -52,15 +53,17 @@ def historico_recente(s: Session, antes_de_id: int, limite: int = 6) -> list[tup
     return [("Pastor" if m.direcao == "entrada" else "Assessor", texto(m)) for m in reversed(msgs) if m.texto]
 
 
+def dados_status(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> dict:
+    """Situação do sistema, só dados (para o "status" do grupo e para o aplicativo)."""
+    return {"whatsapp": True, "ia": bool(ia), "google_agenda": agenda_ligada,
+            "conta_google": (s.scalar(select(CredencialGoogle.conta_email)) or "") if agenda_ligada else "",
+            "mensagens_recebidas": s.scalar(select(func.count()).select_from(Mensagem)
+                                            .where(Mensagem.direcao == "entrada")),
+            "etapa": "3 — agenda da ANP (PDF) + registros"}
+
+
 def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> str:
-    entradas = s.scalar(select(func.count()).select_from(Mensagem).where(Mensagem.direcao == "entrada"))
-    conta = s.scalar(select(CredencialGoogle.conta_email)) if agenda_ligada else ""
-    return ("*Status do Meu Assessor*\n"
-            "• WhatsApp: conectado\n"
-            f"• Inteligência: {'ligada' if ia else 'desligada (falta OPENAI_API_KEY)'}\n"
-            f"• Google Agenda: {'conectada' + (f' ({conta})' if conta else '') if agenda_ligada else 'não conectada'}\n"
-            f"• Mensagens recebidas no histórico: {entradas}\n"
-            "• Etapa atual: 3 — agenda da ANP (PDF) + registros")
+    return status_whatsapp.status(dados_status(s, ia, agenda_ligada))
 
 
 def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg: Settings,
