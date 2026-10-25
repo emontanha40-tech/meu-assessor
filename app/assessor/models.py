@@ -247,6 +247,36 @@ class UsoIA(Base):
     custo_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)  # None = modelo sem preço
 
 
+class UsuarioApp(Base):
+    """Quem entra no aplicativo (hoje só o pastor). Senha só como hash; segredo do código de 6 dígitos cifrado."""
+
+    __tablename__ = "usuario_app"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(80), unique=True)
+    senha_hash: Mapped[str] = mapped_column(String(200))
+    totp_cifrado: Mapped[str] = mapped_column(Text)
+    ultimo_passo_totp: Mapped[int] = mapped_column(Integer, default=0)  # um código vale uma vez só
+    ativo: Mapped[bool] = mapped_column(Boolean, default=False)  # ativa depois do primeiro código certo
+    falhas: Mapped[int] = mapped_column(Integer, default=0)
+    bloqueado_ate: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SessaoApp(Base):
+    """Sessão de login do aplicativo: só o hash do token fica guardado."""
+
+    __tablename__ = "sessao_app"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuario_app.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ultimo_uso: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    confirmado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    encerrada: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class CredencialMicrosoft(Base):
     """Tokens OAuth da conta Microsoft 365 da igreja (só leitura de e-mail) — sempre cifrados."""
 

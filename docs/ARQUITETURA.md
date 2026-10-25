@@ -52,6 +52,9 @@ As consultas são feitas em duas partes, para que o WhatsApp e o futuro aplicati
 Desde 25/10/2026 **todas as consultas** têm a parte de dados (etapa B do plano do Pastor One). As ações (anotar, enviar,
 pausar, criar compromisso) continuam nos agentes e serão expostas ao aplicativo com confirmação.
 
+A **API do aplicativo** (`assessor/api/`, rotas `/api/v1`) expõe esses `dados_*` só para leitura, com login de senha +
+código de 6 dígitos (ver `docs/SEGURANCA.md`).
+
 As funções antigas (`ficha_igreja`, `visao_distrito`, `por_igreja`…) continuam com o mesmo nome e resultado:
 chamam `dados_*` e depois o texto. Um aplicativo novo é só mais uma "porta de saída" sobre os mesmos `dados_*`.
 

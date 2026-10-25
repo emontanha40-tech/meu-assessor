@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     grupo_id: str = ""  # único chat que o robô lê; todo o resto é descartado
     # Código secreto que a Evolution manda no cabeçalho X-Assessor-Token; sem ele o webhook recusa tudo
     webhook_token: str = ""
+    # Cookie de sessão do aplicativo só por HTTPS (ligar quando houver HTTPS; em 127.0.0.1 fica desligado)
+    app_cookie_seguro: bool = False
 
 
     # IA

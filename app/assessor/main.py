@@ -12,6 +12,7 @@ from assessor import agendador
 from assessor.agenda import servico
 from assessor.agentes import agenda
 from assessor.agentes.base import Contexto
+from assessor.api import rotas as api_rotas
 from assessor.canais.base import Canal
 from assessor.canais.evolution import EvolutionCanal
 from assessor.config import Settings, get_settings
@@ -71,6 +72,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Meu Assessor", version="0.2.0", lifespan=lifespan)
+app.include_router(api_rotas.router)  # /api/v1 do aplicativo (Pastor One): só leitura, com login
 
 
 @app.get("/health")

@@ -36,6 +36,18 @@ gunzip -c app/dados/backups/assessor-AAAA-MM-DD.sql.gz | docker compose exec -T 
 docker compose start app
 ```
 
+## Aplicativo (Pastor One) — acesso
+
+A API do aplicativo (`http://127.0.0.1:8000/api/v1`, só leitura) pede login com **senha + código de 6 dígitos**
+de um aplicativo autenticador no celular. O pastor cria o próprio acesso no terminal (a senha não aparece na tela):
+
+```bash
+docker compose exec app python -m assessor.api.usuario criar
+```
+
+Também: `desbloquear` (depois de 5 tentativas erradas) e `sair-de-tudo` (encerra todas as sessões).
+Detalhes em `docs/SEGURANCA.md`.
+
 ## Configuração (`.env`)
 
 Copie `env-exemplo.txt` para `.env` e preencha. Variáveis principais:

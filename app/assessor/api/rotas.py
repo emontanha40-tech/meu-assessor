@@ -1,0 +1,332 @@
+"""Rotas /api/v1 do aplicativo (Pastor One): SÓ LEITURA, sobre as mesmas funções dados_* que o WhatsApp usa.
+
+- Toda rota (menos o login) exige a sessão (cookie HttpOnly, SameSite=Strict).
+- Dado restrito (🔒: fidelidade, Escola Sabatina por pessoa, "quem reclassificar", detalhe de visita) exige o
+  código de 6 dígitos confirmado nos últimos 10 minutos e fica na auditoria (canal "app"), como no WhatsApp.
+- Nenhuma rota altera dados do assessor (as ações virão depois, com confirmação).
+- As portas só atendem este computador (127.0.0.1, ver docker-compose.yml).
+"""
+from collections.abc import Iterator
+from datetime import date, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from assessor import auditoria, automacoes
+from assessor.agentes import acompanhamento, agenda, membros, registro
+from assessor.agentes.base import FUSO, Contexto
+from assessor.api import acesso
+from assessor.config import get_settings
+from assessor.ia import custos
+from assessor.indicadores import leituras, lembrete, painel
+from assessor.indicadores.catalogo import CATALOGO
+from assessor.models import Igreja, SessaoApp, UsuarioApp
+from assessor.mordomia import fidelidade
+from assessor.pastoral import aniversarios, escola_sabatina
+
+COOKIE = "pastorone_sessao"
+router = APIRouter(prefix="/api/v1", tags=["aplicativo"])
+
+
+# ---------------- dependências ----------------
+
+def obter_sessao_factory():
+    from assessor.db import SessionLocal
+    return SessionLocal
+
+
+def obter_agenda_factory():
+    from assessor.main import agenda_google  # import tardio: main inclui estas rotas
+    return agenda_google
+
+
+def banco(fabrica=Depends(obter_sessao_factory)) -> Iterator[Session]:
+    with fabrica() as s:
+        yield s
+
+
+def agora() -> datetime:
+    return datetime.now(FUSO)
+
+
+def sessao_valida(request: Request, s: Session = Depends(banco)) -> SessaoApp:
+    token = request.cookies.get(COOKIE) or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    se = acesso.sessao(s, token, agora())
+    if se is None:
+        raise HTTPException(401, "entre no aplicativo de novo")
+    return se
+
+
+def restrito(acao: str):
+    """Dado 🔒: exige o código confirmado há pouco e registra na auditoria."""
+    def checar(se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> SessaoApp:
+        if not acesso.confirmado_recentemente(se, agora()):
+            raise HTTPException(403, {"precisa_confirmar": True, "mensagem": "confirme o código de 6 dígitos"})
+        auditoria.registrar(s, acao, "", "consulta no aplicativo", canal="app",
+                            usuario=s.get(UsuarioApp, se.usuario_id).nome)
+        return se
+    return checar
+
+
+def _igreja(s: Session, igreja_id: int | None) -> Igreja | None:
+    if igreja_id is None:
+        return None
+    if (ig := s.get(Igreja, igreja_id)) is None:
+        raise HTTPException(404, "igreja não encontrada")
+    return ig
+
+
+def _data(texto: str | None, padrao: date) -> date:
+    try:
+        return date.fromisoformat(texto) if texto else padrao
+    except ValueError as e:
+        raise HTTPException(422, "data no formato AAAA-MM-DD") from e
+
+
+# ---------------- entrada e saída ----------------
+
+class Entrada(BaseModel):
+    usuario: str
+    senha: str
+    codigo: str
+
+
+class Codigo(BaseModel):
+    codigo: str
+
+
+@router.post("/entrar")
+def entrar(dados: Entrada, resposta: Response, s: Session = Depends(banco)) -> dict:
+    token = acesso.login(s, dados.usuario, dados.senha, dados.codigo, agora())
+    auditoria.registrar(s, "app.entrar", "", "ok" if token else "recusado", canal="app", usuario=dados.usuario[:80])
+    if token is None:
+        raise HTTPException(401, "usuário, senha ou código não conferem (ou acesso bloqueado por 15 minutos)")
+    resposta.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=get_settings().app_cookie_seguro,
+                        max_age=int(acesso.SESSAO_MAXIMA.total_seconds()), path="/api")
+    return {"ok": True}
+
+
+@router.post("/confirmar")
+def confirmar(dados: Codigo, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    if not acesso.confirmar(s, se, dados.codigo, agora()):
+        raise HTTPException(401, "código não confere")
+    return {"ok": True, "vale_por_minutos": int(acesso.CONFIRMACAO_RESTRITO.total_seconds() // 60)}
+
+
+@router.post("/sair")
+def sair(resposta: Response, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    acesso.encerrar(s, se)
+    resposta.delete_cookie(COOKIE, path="/api")
+    return {"ok": True}
+
+
+@router.get("/eu")
+def eu(se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return {"usuario": s.get(UsuarioApp, se.usuario_id).nome,
+            "restrito_liberado": acesso.confirmado_recentemente(se, agora())}
+
+
+# ---------------- igrejas e indicadores ----------------
+
+@router.get("/igrejas")
+def igrejas(_=Depends(sessao_valida), s: Session = Depends(banco)) -> list[dict]:
+    return [{"id": i.id, "nome": i.nome} for i in s.scalars(select(Igreja).order_by(Igreja.nome))]
+
+
+@router.get("/distrito")
+def distrito(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return painel.dados_distrito(s, agora().date())
+
+
+@router.get("/igrejas/{igreja_id}")
+def ficha_igreja(igreja_id: int, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return painel.dados_ficha_igreja(s, _igreja(s, igreja_id), agora().date())
+
+
+@router.get("/indicadores/{codigo}")
+def indicador(codigo: str, igreja_id: int | None = None, _=Depends(sessao_valida),
+              s: Session = Depends(banco)) -> dict:
+    return painel.dados_indicador(s, codigo, _igreja(s, igreja_id))
+
+
+@router.get("/boletins/{boletim}")
+def boletim(boletim: str, periodo: str | None = None, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    if boletim not in CATALOGO:
+        raise HTTPException(404, "boletim desconhecido (c1s1 ou bim)")
+    periodo = periodo or leituras.ultimo_periodo(s, boletim)
+    if not periodo or (d := leituras.dados_resumo(s, periodo, boletim)) is None:
+        raise HTTPException(404, "boletim sem leitura gravada nesse mês")
+    return d
+
+
+@router.get("/leituras")
+def leituras_mensais(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return lembrete.dados_leituras(s, agora().date())
+
+
+@router.get("/fontes")
+def fontes(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return painel.dados_referencias(s)
+
+
+# ---------------- mordomia e Escola Sabatina (restritos) ----------------
+
+@router.get("/fidelidade")
+def fidelidade_por_igreja(tipo: str = "dizimo", igreja_id: int | None = None,
+                          _=Depends(restrito("app.fidelidade")), s: Session = Depends(banco)) -> dict:
+    if tipo not in fidelidade.TIPOS:
+        raise HTTPException(422, "tipo: dizimo ou oferta")
+    return fidelidade.dados_por_igreja(s, _igreja(s, igreja_id).id if igreja_id else None, tipo)
+
+
+@router.get("/fidelidade/pessoa")
+def fidelidade_pessoa(nome: str, tipo: str | None = None, _=Depends(restrito("app.fidelidade.pessoa")),
+                      s: Session = Depends(banco)) -> dict:
+    return fidelidade.dados_pessoa(s, nome, tipo if tipo in fidelidade.TIPOS else None)
+
+
+@router.get("/escola-sabatina")
+def escola_sabatina_resumo(igreja_id: int | None = None, _=Depends(sessao_valida),
+                           s: Session = Depends(banco)) -> dict:
+    return escola_sabatina.dados_resumo(s, _igreja(s, igreja_id).id if igreja_id else None)
+
+
+@router.get("/escola-sabatina/pessoa")
+def escola_sabatina_pessoa(nome: str, _=Depends(restrito("app.es.pessoa")), s: Session = Depends(banco)) -> dict:
+    return escola_sabatina.dados_pessoa(s, nome)
+
+
+@router.get("/escola-sabatina/reclassificar")
+def reclassificar(igreja_id: int | None = None, _=Depends(restrito("app.revisar_classificacao")),
+                  s: Session = Depends(banco)) -> dict:
+    return escola_sabatina.dados_revisar_classificacao(s, _igreja(s, igreja_id).id if igreja_id else None)
+
+
+# ---------------- membros e aniversários ----------------
+
+@router.get("/membros/pessoa")
+def membro_pessoa(nome: str, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return membros.dados_pessoa(s, nome, agora().date())
+
+
+@router.get("/membros/contagem")
+def membros_contagem(igreja_id: int | None = None, classificacao: str = "", sexo: str = "",
+                     _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return membros.dados_contar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, sexo)
+
+
+@router.get("/membros")
+def membros_lista(igreja_id: int | None = None, classificacao: str = "", sexo: str = "",
+                  _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return membros.dados_listar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, sexo)
+
+
+@router.get("/lideres")
+def lideres(igreja_id: int | None = None, cargo: list[str] | None = Query(None),
+            departamento: list[str] | None = Query(None),
+            _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    cargos, deptos = cargo or [], departamento or []
+    return membros.dados_por_cargo(s, cargos, deptos, _igreja(s, igreja_id).id if igreja_id else None,
+                                   todos=not cargos and not deptos)
+
+
+@router.get("/aniversarios/hoje")
+def aniversarios_hoje(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return aniversarios.dados_lista_do_dia(s, agora().date())
+
+
+@router.get("/aniversarios/proximos")
+def aniversarios_proximos(dias: int = 7, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return aniversarios.dados_semana(s, agora().date(), max(1, min(dias, 60)))
+
+
+@router.get("/aniversarios/mes/{mes}")
+def aniversarios_mes(mes: int, igreja_id: int | None = None, _=Depends(sessao_valida),
+                     s: Session = Depends(banco)) -> dict:
+    if not 1 <= mes <= 12:
+        raise HTTPException(422, "mês de 1 a 12")
+    return membros.dados_aniversarios_mes(s, mes, agora().year, _igreja(s, igreja_id).id if igreja_id else None)
+
+
+# ---------------- acompanhamento pastoral ----------------
+
+@router.get("/visitas")
+def visitas(inicio: str | None = None, fim: str | None = None, _=Depends(sessao_valida),
+            s: Session = Depends(banco)) -> dict:
+    hoje = agora().date()
+    return acompanhamento.dados_visitas_periodo(s, _data(inicio, hoje.replace(day=1)), _data(fim, hoje))
+
+
+@router.get("/visitas/{numero}/detalhes")
+def visita_detalhes(numero: int, _=Depends(restrito("app.visita.detalhes")), s: Session = Depends(banco)) -> dict:
+    return acompanhamento.dados_detalhes_visita(s, numero)
+
+
+@router.get("/sem-visita")
+def sem_visita(igreja_id: int | None = None, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return acompanhamento.dados_sem_visita(s, _igreja(s, igreja_id).id if igreja_id else None, agora().date())
+
+
+@router.get("/estudos")
+def estudos(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return acompanhamento.dados_estudos(s)
+
+
+@router.get("/relatorio-pastoral")
+def relatorio_pastoral(inicio: str | None = None, fim: str | None = None, _=Depends(sessao_valida),
+                       s: Session = Depends(banco)) -> dict:
+    hoje = agora().date()
+    return acompanhamento.dados_relatorio(s, _data(inicio, hoje.replace(day=1)), _data(fim, hoje))
+
+
+# ---------------- agenda e finanças pessoais ----------------
+
+@router.get("/agenda")
+def agenda_periodo(inicio: str | None = None, fim: str | None = None, categoria: str | None = None,
+                   _=Depends(sessao_valida), s: Session = Depends(banco),
+                   agenda_factory=Depends(obter_agenda_factory)) -> dict:
+    if (api := agenda_factory(s)) is None:
+        raise HTTPException(503, "Google Agenda não conectada")
+    hoje = agora().date()
+    ini = _data(inicio, hoje)
+    return agenda.dados_consulta(Contexto(s=s, agenda=api, agora=agora()), ini, _data(fim, ini), categoria=categoria)
+
+
+@router.get("/agenda/hoje")
+def agenda_hoje(_=Depends(sessao_valida), s: Session = Depends(banco),
+                agenda_factory=Depends(obter_agenda_factory)) -> dict:
+    if (api := agenda_factory(s)) is None:
+        raise HTTPException(503, "Google Agenda não conectada")
+    return agenda.dados_resumo_dia(Contexto(s=s, agenda=api, agora=agora()))
+
+
+@router.get("/financas/mes")
+def financas_mes(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return registro.dados_mes(s, agora().date(), maiores=5) or {"ate": agora().date().isoformat(), "vazio": True}
+
+
+@router.get("/financas/ontem")
+def financas_ontem(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return registro.dados_ontem(s, agora().date())
+
+
+# ---------------- sistema ----------------
+
+@router.get("/automacoes")
+def automacoes_painel(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return automacoes.dados_painel(s, agora())
+
+
+@router.get("/custos")
+def custos_ia(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return custos.dados_custos(s, agora(), get_settings().dolar_brl)
+
+
+@router.get("/status")
+def status(_=Depends(sessao_valida), s: Session = Depends(banco),
+           agenda_factory=Depends(obter_agenda_factory)) -> dict:
+    from assessor.main import obter_ia  # import tardio: main inclui estas rotas
+    from assessor.processamento import dados_status
+    return dados_status(s, obter_ia(), agenda_factory(s) is not None, agora())
