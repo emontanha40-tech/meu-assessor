@@ -51,11 +51,11 @@ def com_historico(ctx: Contexto, texto: str) -> str:
     return f"Conversa recente (mais antiga primeiro):\n{conversa}\n\nMensagem atual do pastor: {texto}"
 
 
-def calendario_referencia(agora: datetime, dias: int = 14) -> str:
-    """Datas prontas para a IA não errar a conta do dia da semana."""
+def calendario_referencia(agora: datetime, dias: int = 14, antes: int = 1) -> str:
+    """Datas prontas para a IA não errar a conta do dia da semana (`antes` dias para trás, `dias` para frente)."""
     nomes = {-1: "ontem", 0: "HOJE", 1: "amanhã"}
     linhas = []
-    for i in range(-1, dias):
+    for i in range(-antes, dias):
         d = (agora + timedelta(days=i)).date()
         rotulo = f" ({nomes[i]})" if i in nomes else ""
         linhas.append(f"{DIAS_SEMANA[d.weekday()]} {d:%d/%m/%Y} = {d.isoformat()}{rotulo}")

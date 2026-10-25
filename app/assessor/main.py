@@ -21,6 +21,7 @@ from assessor.agentes import registro
 from assessor.google.calendar import AgendaAPI, GoogleCalendar
 from assessor.google.sheets import GoogleSheets, PlanilhaAPI
 from assessor.ia.provedor import OpenAIProvedor, ProvedorIA
+from assessor.microsoft import oauth as ms_oauth
 from assessor.models import Preferencia
 from assessor.processamento import enviar, processar
 
@@ -75,7 +76,9 @@ def health(sessao_factory=Depends(obter_sessao_factory)):
     with sessao_factory() as s:
         s.execute(text("SELECT 1"))
         google = oauth.conectado(s)
-    return {"status": "ok", "ia": bool(get_settings().openai_api_key), "google_agenda": google}
+        microsoft = ms_oauth.conectado(s)
+    return {"status": "ok", "ia": bool(get_settings().openai_api_key), "google_agenda": google,
+            "microsoft_email": microsoft}
 
 
 @app.post("/webhook/evolution")
@@ -162,6 +165,46 @@ def raiz(request: Request, tarefas: BackgroundTasks, sessao_factory=Depends(obte
     tarefas.add_task(_pos_conexao, sessao_factory, canal, cfg)
     return _pagina("Google Agenda conectada ✅",
                    f"Conta <b>{email or 'Google'}</b> conectada. Pode fechar esta página e voltar ao WhatsApp.")
+
+
+# ---------------- Microsoft 365 (só leitura de e-mail) ----------------
+
+@app.get("/microsoft/conectar")
+def microsoft_conectar(sessao_factory=Depends(obter_sessao_factory)):
+    state = secrets.token_urlsafe(24)
+    verifier, challenge = oauth.novo_pkce()
+    with sessao_factory() as s:
+        _pref(s, "ms_oauth_state", state)
+        _pref(s, "ms_oauth_verifier", verifier)
+    return RedirectResponse(ms_oauth.url_autorizacao(state, challenge))
+
+
+@app.get("/microsoft/retorno")
+def microsoft_retorno(request: Request, sessao_factory=Depends(obter_sessao_factory)):
+    q = request.query_params
+    if "error" in q:
+        detalhe = q.get("error_description", "").split("\n")[0][:300]
+        precisa_admin = "admin" in (q.get("error", "") + detalhe).lower() or "AADSTS65001" in detalhe \
+            or "AADSTS90094" in detalhe
+        if precisa_admin:
+            return _pagina("Precisa de aprovação da TI",
+                           "A organização exige que o administrador aprove o <b>Meu Assessor</b>. "
+                           "Nada foi conectado. O próximo passo é o pedido à TI.", ok=False)
+        return _pagina("Autorização não concluída", f"Nada foi conectado. ({q.get('error')}: {detalhe})", ok=False)
+    with sessao_factory() as s:
+        if not q.get("state") or q.get("state") != _pref(s, "ms_oauth_state"):
+            return _pagina("Link expirado", "Abra de novo o link de conexão da Microsoft.", ok=False)
+        try:
+            cred = ms_oauth.salvar_tokens(s, ms_oauth.trocar_codigo(q.get("code", ""),
+                                                                    _pref(s, "ms_oauth_verifier")))
+        except httpx.HTTPError as e:
+            log.exception("troca do código OAuth Microsoft falhou")
+            return _pagina("Não deu certo", f"A Microsoft recusou a conexão ({e}). Tente de novo.", ok=False)
+        _pref(s, "ms_oauth_state", "")
+        _pref(s, "ms_oauth_verifier", "")
+    return _pagina("Microsoft 365 conectado ✅",
+                   f"Conta <b>{cred.conta_email or 'Microsoft'}</b> conectada, só para ler os e-mails das "
+                   "assinaturas do Power BI. Pode fechar esta página.")
 
 
 def verificar_planilha(s: Session, planilha: PlanilhaAPI | None) -> str:

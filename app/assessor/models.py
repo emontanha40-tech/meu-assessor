@@ -6,7 +6,7 @@ from datetime import date, datetime, time
 
 from decimal import Decimal
 
-from sqlalchemy import (JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, Time,
+from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, Time,
                         UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -74,6 +74,110 @@ class CredencialGoogle(Base):
     """Tokens OAuth da conta Google do usuário — sempre cifrados (SE-002)."""
 
     __tablename__ = "credencial_google"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conta_email: Mapped[str] = mapped_column(String(160), default="")
+    refresh_token_enc: Mapped[str] = mapped_column(Text, default="")
+    access_token_enc: Mapped[str] = mapped_column(Text, default="")
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    escopos: Mapped[str] = mapped_column(Text, default="")
+
+
+class IndicadorValor(Base):
+    """Um número de indicador num mês: oficial (lido do Power BI/7Mount) ou projeção do assessor.
+
+    escopo: distrito | igreja. O "geral" (pontuação 7Mount) é o indicador de código "geral", com monte e nível.
+    """
+
+    __tablename__ = "indicador_valor"
+    __table_args__ = (UniqueConstraint("periodo", "boletim", "indicador", "escopo", "igreja", "fonte",
+                                       name="uq_indicador_valor"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    periodo: Mapped[str] = mapped_column(String(7))  # AAAA-MM (mês fechado)
+    boletim: Mapped[str] = mapped_column(String(10))  # c1s1 | bim
+    indicador: Mapped[str] = mapped_column(String(30))  # código do catálogo (dizimistas, comunhao, geral…)
+    escopo: Mapped[str] = mapped_column(String(10), default="distrito")
+    igreja: Mapped[str] = mapped_column(String(80), default="")  # nome como vem do Power BI ("" = distrito)
+    valor: Mapped[float | None] = mapped_column(Float, nullable=True)  # % (ou pontos, no "geral")
+    pessoas: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    crescimento: Mapped[float | None] = mapped_column(Float, nullable=True)  # % sobre o mesmo mês do ano anterior
+    pontos: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    meta: Mapped[float | None] = mapped_column(Float, nullable=True)
+    monte: Mapped[str] = mapped_column(String(30), default="")
+    nivel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    variacao_mes: Mapped[int | None] = mapped_column(Integer, nullable=True)  # pontos
+    variacao_12m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    fonte: Mapped[str] = mapped_column(String(10), default="oficial")  # oficial | projecao
+    origem: Mapped[str] = mapped_column(String(60), default="")  # ex.: "powerbi 09/10/2026"
+    coletado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FidelidadeMembro(Base):
+    """Regularidade de dízimo/oferta por membro (relatório "Fidelidade da Igreja" do ACMS).
+
+    Guarda só QUANTOS meses dos últimos 12 tiveram lançamento identificado — nunca valores. Acesso restrito ao
+    pastor; respostas com esse dado não entram no histórico enviado à IA externa.
+    """
+
+    __tablename__ = "fidelidade_membro"
+    __table_args__ = (UniqueConstraint("membro_id", "periodo", "tipo", name="uq_fidelidade_membro"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int] = mapped_column(ForeignKey("membro.id"), index=True)
+    periodo: Mapped[str] = mapped_column(String(7))  # AAAA-MM: último mês da janela de 12 meses
+    tipo: Mapped[str] = mapped_column(String(10), default="dizimo")  # dizimo | oferta
+    meses: Mapped[int] = mapped_column(Integer)  # 0 a 12
+    lote_id: Mapped[int | None] = mapped_column(ForeignKey("lote_importacao.id"))
+
+
+class LoteImportacao(Base):
+    """Cada arquivo importado (ACMS, Power BI…). A data de referência é a "foto" que o dado representa."""
+
+    __tablename__ = "lote_importacao"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fonte: Mapped[str] = mapped_column(String(20))  # acms | powerbi_c1s1 | powerbi_bim | 7mount | es
+    referencia: Mapped[date] = mapped_column(Date)  # dia em que o dado foi exportado/lido
+    arquivo: Mapped[str] = mapped_column(String(255), default="")
+    resumo: Mapped[str] = mapped_column(Text, default="")
+    responsavel: Mapped[str] = mapped_column(String(80), default="pastor")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MembroHistorico(Base):
+    """Diferenças entre uma importação e a anterior: nada do cadastro se perde ao reimportar."""
+
+    __tablename__ = "membro_historico"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int] = mapped_column(ForeignKey("membro.id"), index=True)
+    lote_id: Mapped[int | None] = mapped_column(ForeignKey("lote_importacao.id"))
+    evento: Mapped[str] = mapped_column(String(20))  # novo | alterado | ausente
+    campo: Mapped[str] = mapped_column(String(40), default="")
+    valor_antigo: Mapped[str] = mapped_column(Text, default="")
+    valor_novo: Mapped[str] = mapped_column(Text, default="")
+    quando: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LogAuditoria(Base):
+    """Quem consultou ou mudou o quê (sem o conteúdo sensível)."""
+
+    __tablename__ = "log_auditoria"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quando: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    usuario: Mapped[str] = mapped_column(String(80), default="pastor")
+    canal: Mapped[str] = mapped_column(String(20), default="whatsapp")
+    acao: Mapped[str] = mapped_column(String(60))  # ex.: membros.contar, indicadores.consultar
+    escopo: Mapped[str] = mapped_column(String(120), default="")  # igreja/distrito consultado
+    detalhe: Mapped[str] = mapped_column(String(255), default="")
+
+
+class CredencialMicrosoft(Base):
+    """Tokens OAuth da conta Microsoft 365 da igreja (só leitura de e-mail) — sempre cifrados."""
+
+    __tablename__ = "credencial_microsoft"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     conta_email: Mapped[str] = mapped_column(String(160), default="")
@@ -284,6 +388,42 @@ class SugestaoContato(Base):
     nome_contato: Mapped[str] = mapped_column(String(160))
     pontuacao: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(12), default="pendente")  # pendente | escolhida | descartada
+
+
+class Visita(Base):
+    """Visita pastoral já feita. `resumo` é administrativo (aparece nas listas); `detalhes_cifrados` guarda o que
+    for sensível (saúde, aconselhamento) cifrado — só aparece quando o pastor pede."""
+
+    __tablename__ = "visita"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[date] = mapped_column(Date, index=True)
+    membro_id: Mapped[int | None] = mapped_column(ForeignKey("membro.id"), index=True)
+    pessoa: Mapped[str] = mapped_column(String(160))  # como foi dito ("família Silva")
+    igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"))
+    tipo: Mapped[str] = mapped_column(String(16), default="visita")  # visita | enfermo | aconselhamento | outro
+    resumo: Mapped[str] = mapped_column(String(255), default="")
+    detalhes_cifrados: Mapped[str] = mapped_column(Text, default="")
+    origem: Mapped[str] = mapped_column(String(8), default="texto")
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EstudoBiblico(Base):
+    """Estudo bíblico acompanhado pelo pastor."""
+
+    __tablename__ = "estudo_biblico"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    interessado: Mapped[str] = mapped_column(String(160))
+    membro_id: Mapped[int | None] = mapped_column(ForeignKey("membro.id"))
+    igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"))
+    serie: Mapped[str] = mapped_column(String(120), default="")
+    licao_atual: Mapped[int] = mapped_column(Integer, default=1)
+    total_licoes: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(12), default="ativo")  # ativo | pausado | concluido | batismo | desistiu
+    inicio: Mapped[date] = mapped_column(Date)
+    atualizado_em: Mapped[date] = mapped_column(Date)
+    observacao: Mapped[str] = mapped_column(String(255), default="")
 
 
 class EnvioAniversario(Base):

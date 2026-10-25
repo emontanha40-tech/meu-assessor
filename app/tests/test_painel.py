@@ -1,0 +1,114 @@
+from datetime import date, datetime
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from assessor.agentes.base import FUSO, Contexto
+from assessor.agentes.coordenador import coordenar
+from assessor.db import Base
+from assessor.indicadores import leituras, painel
+from assessor.models import Igreja, Lider, LogAuditoria, LoteImportacao, Membro, MembroHistorico, Visita
+from assessor.pastoral import importar_acms
+
+HOJE = date(2026, 10, 24)
+
+
+@pytest.fixture
+def s():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as sessao:
+        sert, ura = Igreja(nome="Sertaneja"), Igreja(nome="Uraí")
+        sessao.add_all([sert, ura])
+        sessao.flush()
+        ms = [Membro(nome=f"Pessoa {i}", igreja_id=sert.id, classificacao="1. Frequente",
+                     data_nascimento=date(2000, 10, 1) if i < 3 else date(1970, 1, 1)) for i in range(8)]
+        ms += [Membro(nome="Ana Resgate", igreja_id=sert.id, classificacao="5. A resgatar",
+                      data_batismo=date(2026, 3, 1)),
+               Membro(nome="Zé Uraí", igreja_id=ura.id, classificacao="2. Não frequente")]
+        sessao.add_all(ms)
+        sessao.flush()
+        sessao.add(Lider(membro_id=ms[0].id, nome=ms[0].nome, igreja_id=sert.id, cargo="Ancião(a)"))
+        sessao.add(Visita(data=date(2026, 10, 10), membro_id=ms[0].id, pessoa=ms[0].nome, igreja_id=sert.id,
+                          tipo="visita", resumo="Visita"))
+        sessao.add(LoteImportacao(fonte="acms", referencia=date(2026, 10, 24)))
+        sessao.commit()
+        leituras.gravar(sessao, {
+            "periodo": "2026-09", "boletim": "c1s1", "origem": "Power BI C1S1, atualizado em 09/10/2026",
+            "distrito": {"geral": {"pontos": 493, "monte": "Monte Nebo"},
+                         "indicadores": {"dizimistas": {"valor": 48, "pessoas": 137, "pontos": 962}}},
+            "igrejas": [{"nome": "Sertaneja", "geral": {"pontos": 509, "monte": "Monte Moriá", "variacao_mes": 21},
+                         "indicadores": {"engajados": {"valor": 48.8, "pessoas": 5, "pontos": 735},
+                                         "dizimistas": {"valor": 45.7, "pessoas": 4, "pontos": 877},
+                                         "comunhao": {"valor": 0, "pontos": 0}}}]})
+        leituras.gravar(sessao, {
+            "periodo": "2026-09", "boletim": "bim", "origem": "Power BI BIM, atualizado em 16/10/2026",
+            "distrito": {"indicadores": {"dizimistas": {"valor": 47}}},
+            "igrejas": [{"nome": "Sertaneja", "geral": {"nivel": 4}, "indicadores": {"dizimistas": {"valor": 46}}},
+                        {"nome": "Uraí", "geral": {"nivel": 2}, "indicadores": {"dizimistas": {"valor": 62}}}]})
+        yield sessao
+
+
+def test_referencias_dizem_a_data_de_cada_fonte(s):
+    assert painel.referencias(s) == ("📅 _Fontes: ACMS de 24/10/2026 · Power BI C1S1 set/2026 (atualizado 09/10), "
+                                     "Integrados set/2026 (atualizado 16/10)_")
+
+
+def test_ficha_da_igreja_cruza_acms_powerbi_e_grupo(s):
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    r = painel.ficha_igreja(s, sert, HOJE)
+    assert "👥 *9 membros* (ACMS): 8 frequentes · 1 a resgatar" in r
+    assert "3 de 10 a 30 anos · 1 batizados nos últimos 12 meses · 1 com cargo · 3 aniversariantes em outubro" in r
+    assert "🏔️ *7Mount (C1S1): 509 pts · Monte Moriá* (+21 no mês)" in r
+    assert "Mais pontos a ganhar: Comunhão (0), Membros engajados (735), Dizimistas mês (877)" in r
+    assert "📘 *Integrados na Missão*: nível 4" in r
+    assert "8 frequentes no ACMS e 5 engajados no Power BI: cerca de 3 frequentes" in r
+    assert "Comunhão em 0% com 8 frequentes" in r
+    assert "1 visitas em outubro · 0 estudos ativos · 8 membros sem visita nos últimos 90 dias" in r
+    assert r.endswith("(atualizado 16/10)_")
+
+
+def test_igreja_fora_do_c1s1_avisa(s):
+    r = painel.ficha_igreja(s, s.scalar(select(Igreja).filter_by(nome="Uraí")), HOJE)
+    assert "esta igreja não aparece na tabela do boletim" in r
+
+
+def test_visao_do_distrito(s):
+    r = painel.visao_distrito(s, HOJE)
+    assert "🏔️ C1S1: *493 pts · Monte Nebo*" in r
+    assert "• Sertaneja: 9 · 89% · 509 pts · 46% · —" in r
+    assert "• Uraí: 1 · 0% · sem C1S1 · 62% · —" in r
+
+
+def test_indicador_no_distrito_mostra_por_igreja(s):
+    r = painel.consultar_indicador(s, "dizimistas", None)
+    assert "• Boletim Estratégico (C1S1) (set/2026): *48%* · 137 pessoas · 962 pts" in r
+    assert "Uraí 62% · Sertaneja 46%" in r
+    assert "Não conheço esse indicador" in painel.consultar_indicador(s, "inventado", None)
+
+
+def test_pergunta_livre_vai_para_a_ficha_e_fica_na_auditoria(s):
+    respostas = iter([{"intencao": "pastoral"}, {"acao": "igreja", "igreja": "Sertaneja"}])
+    ia = type("IA", (), {"json_chat": lambda self, sist, u: next(respostas)})()
+    agora = datetime(2026, 10, 24, 10, 0, tzinfo=FUSO)
+    r = coordenar("como está Sertaneja?", ia, Contexto(s=s, agora=agora)).resposta
+    assert r.startswith("⛪ *Sertaneja*")
+    log = s.scalar(select(LogAuditoria))
+    assert (log.acao, log.escopo) == ("membros.igreja", "Sertaneja")
+
+
+def test_reimportar_acms_guarda_historico(s, tmp_path):
+    csv = tmp_path / "acms.csv"
+    csv.write_text("igreja;nome;nascimento;classificacao;cargos\n"
+                   "Sertaneja;Maria Nova;01/02/1990;1. Frequente;\n", encoding="utf-8")
+    importar_acms.importar(s, importar_acms.ler_csv(csv), gravar=True, referencia=date(2026, 11, 2))
+    csv.write_text("igreja;nome;nascimento;classificacao;cargos\n"
+                   "Uraí;Maria Nova;01/02/1990;2. Não frequente;\n", encoding="utf-8")
+    importar_acms.importar(s, importar_acms.ler_csv(csv), gravar=True, referencia=date(2026, 12, 1))
+    eventos = [(h.evento, h.campo, h.valor_antigo, h.valor_novo) for h in s.scalars(select(MembroHistorico))]
+    assert ("novo", "", "", "") in eventos
+    assert ("alterado", "classificacao", "1. Frequente", "2. Não frequente") in eventos
+    assert any(e[1] == "igreja_id" for e in eventos)
+    assert "ACMS de 01/12/2026" in painel.referencias(s)

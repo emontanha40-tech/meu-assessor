@@ -8,10 +8,13 @@ import json
 from collections import Counter
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assessor import auditoria
 from assessor.agentes.base import Contexto, Resultado, com_historico
+from assessor.indicadores import leituras, painel
+from assessor.mordomia import fidelidade
 from assessor.anp.extracao import normalizar_titulo
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import Igreja, Lider, Membro
@@ -29,9 +32,12 @@ Classificações: {classificacoes}
 Cargos: {cargos}
 Departamentos: {departamentos}
 
+Indicadores oficiais (código: nome): {indicadores}
+
 Responda SOMENTE com JSON:
-{{"acao": "pessoa|cargo|oficiais|contar|listar|aniversarios|igrejas|outro", "nome": "", "igreja": "",
-"cargos": [], "departamentos": [], "classificacao": "", "sexo": "", "mes": 0}}
+{{"acao": "pessoa|cargo|oficiais|contar|listar|aniversarios|igrejas|igreja|indicador|boletim|fidelidade|
+fidelidade_pessoa|outro", "nome": "", "igreja": "", "cargos": [], "departamentos": [], "classificacao": "", "sexo": "",
+"mes": 0, "indicador": "", "tipo": ""}}
 
 - pessoa: perguntas sobre alguém pelo nome ("telefone da Keila", "quem é o Joaquim"). nome = como foi dito.
 - cargo: quem ocupa um cargo/departamento ("anciãos de Sertaneja", "diretor de jovens", "tesoureiros").
@@ -42,7 +48,19 @@ Responda SOMENTE com JSON:
   "liderança de Uraí", "quem tem cargo em Congonhas"). NÃO liste cargos: deixe cargos e departamentos vazios.
 - contar: "quantos membros/frequentes/homens…". listar: "quem está a resgatar em X", "lista de não frequentes".
 - aniversarios: aniversariantes de um mês (mes = 1 a 12; "este mês" = mês de hoje).
-- igrejas: visão geral das igrejas do distrito.
+- igrejas: visão geral do distrito ("como está o distrito", "resumo das igrejas", "visão geral").
+- igreja: tudo sobre UMA igreja ("como está Sertaneja", "situação de Uraí", "me fala de Congonhas",
+  "raio-x de Nova Fátima"). igreja = a igreja.
+- indicador: um índice oficial ("quantos dizimistas em Uraí", "comunhão do distrito", "como estão os batismos",
+  "estudos bíblicos de Sertaneja", "ofertantes"). indicador = código da lista; igreja = vazio para o distrito.
+  "batismos"/"quantos batismos" → b_quant; "batismos de qualidade" → b_quali; "instrutores" → instrutores.
+- fidelidade: regularidade no dízimo/oferta por igreja e classificação ("fidelidade no dízimo", "dizimistas por
+  classificação em Sertaneja", "quantos dizimam regularmente"). igreja = vazio para o distrito.
+  tipo = "dizimo" ou "oferta" (vazio = dizimo).
+- fidelidade_pessoa: a fidelidade de UMA pessoa pelo nome ("fidelidade do João Pereira", "a Keila dizima?",
+  "quantos meses o Pedro dizimou"). nome = como foi dito; tipo = "dizimo", "oferta" ou vazio (os dois).
+- boletim: SÓ quando falar de pontos, monte, 7Mount ou boletim ("como ficou o boletim", "meus pontos", "em que
+  monte estamos"). "Visão geral do distrito", "como está o distrito", "resumo das igrejas" → igrejas (não boletim).
 - igreja = vazio quando for o distrito todo. sexo = "M" ou "F" ou vazio.
 - Se a mensagem for continuação ("e de Uraí?", "o segundo"), use a conversa recente."""
 
@@ -76,6 +94,7 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
     if not listas["igrejas"]:
         return Resultado("pastoral", "Ainda não tenho o cadastro de membros. Ele vem da importação do ACMS.", "membros")
     sistema = PROMPT.format(hoje=ctx.agora.date().isoformat(),
+                            indicadores=json.dumps(painel.nomes_indicadores(), ensure_ascii=False),
                             **{k: json.dumps(v, ensure_ascii=False) for k, v in listas.items()})
     r = ia.json_chat(sistema, com_historico(ctx, texto))
     acao = str(r.get("acao", "outro"))
@@ -102,10 +121,30 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
         mes = int(r.get("mes") or ctx.agora.month)
         texto_r = aniversarios_do_mes(s, mes if 1 <= mes <= 12 else ctx.agora.month, ctx.agora.year, igreja_id)
     elif acao == "igrejas":
-        texto_r = visao_igrejas(s)
+        texto_r = painel.visao_distrito(s, ctx.agora.date())
+    elif acao == "igreja" and igreja_id:
+        texto_r = painel.ficha_igreja(s, s.get(Igreja, igreja_id), ctx.agora.date())
+    elif acao == "igreja":
+        texto_r = painel.visao_distrito(s, ctx.agora.date())
+    elif acao == "boletim":
+        texto_r = leituras.consultar(s)
+    elif acao == "fidelidade":
+        tipo = r.get("tipo") if r.get("tipo") in fidelidade.TIPOS else "dizimo"
+        texto_r = fidelidade.por_igreja(s, igreja_id, tipo)
+    elif acao == "fidelidade_pessoa":
+        tipo = r.get("tipo") if r.get("tipo") in fidelidade.TIPOS else None
+        texto_r = fidelidade.pessoa(s, str(r.get("nome") or ""), tipo)
+        auditoria.registrar(s, "fidelidade.pessoa", str(r.get("nome") or "")[:120], "consulta individual")
+    elif acao == "indicador":
+        texto_r = painel.consultar_indicador(s, str(r.get("indicador") or ""),
+                                             s.get(Igreja, igreja_id) if igreja_id else None)
     else:
         texto_r = ("Não entendi a pergunta sobre os membros. Tenta assim: \"anciãos de Sertaneja\", "
-                   "\"telefone da Keila\" ou \"quantos frequentes em Uraí\".")
+                   "\"telefone da Keila\", \"quantos frequentes em Uraí\" ou \"como está Sertaneja\".")
+    if acao in ("contar", "listar", "cargo", "oficiais", "aniversarios"):
+        texto_r += "\n\n" + painel.referencias(s)
+    auditoria.registrar(s, f"membros.{acao}", _nome_igreja(s, igreja_id) if igreja_id else "distrito",
+                        str(r.get("indicador") or r.get("classificacao") or "")[:80])
     return Resultado("pastoral", texto_r, "membros")
 
 
@@ -275,15 +314,3 @@ def _valida(ano: int, mes: int, dia: int) -> bool:
     except ValueError:
         return False
 
-
-def visao_igrejas(s: Session) -> str:
-    linhas = ["*Igrejas do distrito*"]
-    total = freq = 0
-    for i in s.scalars(select(Igreja).order_by(Igreja.nome)):
-        n = s.scalar(select(func.count()).select_from(Membro).where(Membro.igreja_id == i.id, Membro.e_membro))
-        f = s.scalar(select(func.count()).select_from(Membro).where(Membro.igreja_id == i.id, Membro.e_membro,
-                                                                   Membro.classificacao.like("1.%")))
-        total, freq = total + n, freq + f
-        linhas.append(f"• {i.nome}: {n} membros, {f} frequentes")
-    linhas.append(f"\nTotal: {total} membros, {freq} frequentes ({round(100 * freq / total) if total else 0}%).")
-    return "\n".join(linhas)

@@ -142,7 +142,7 @@ def test_contar_e_listar(s):
     r, _ = perguntar(s, "quantos membros tem Sertaneja", {"acao": "contar", "igreja": "Sertaneja"})
     assert r.startswith("*2* membros em Sertaneja.") and "• Frequente: 1" in r and "• A resgatar: 1" in r
     r, _ = perguntar(s, "quantos frequentes no distrito", {"acao": "contar", "classificacao": "1. Frequente"})
-    assert r == "*2* membros frequentes no distrito."  # secretária distrital não conta como membro
+    assert r.startswith("*2* membros frequentes no distrito.\n\n📅 _Fontes: ACMS")  # secretária não conta
     r, _ = perguntar(s, "quem está a resgatar", {"acao": "listar", "classificacao": "5. A resgatar"})
     assert "*1 membros a resgatar no distrito*" in r and "• Joana Pereira (Sertaneja)" in r
 
@@ -155,5 +155,5 @@ def test_aniversariantes_do_mes(s):
 
 def test_visao_das_igrejas(s):
     r, _ = perguntar(s, "como estão as igrejas", {"acao": "igrejas"})
-    assert "• Sertaneja: 2 membros, 1 frequentes" in r and "• Uraí: 1 membros, 1 frequentes" in r
-    assert "Total: 3 membros, 2 frequentes (67%)" in r
+    assert "👥 *3 membros* (ACMS): 2 frequentes · 1 a resgatar" in r  # agora cruza com o Power BI
+    assert "• Sertaneja: 2 · 50% · sem C1S1 · — · —" in r and "• Uraí: 1 · 100% · sem C1S1 · — · —" in r

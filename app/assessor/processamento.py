@@ -17,6 +17,7 @@ from assessor.google.calendar import AgendaAPI
 from assessor.google.sheets import PlanilhaAPI
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import CredencialGoogle, ExecucaoAgente, Mensagem
+from assessor.mordomia.fidelidade import MARCA_RESTRITA
 
 # Session -> cliente da agenda/planilha, ou None quando o Google não está conectado
 AgendaFactory = Callable[[Session], AgendaAPI | None]
@@ -43,8 +44,12 @@ def historico_recente(s: Session, antes_de_id: int, limite: int = 6) -> list[tup
     """Últimas mensagens do grupo antes da atual, mais antiga primeiro (contexto para a IA)."""
     msgs = list(s.scalars(select(Mensagem).where(Mensagem.id < antes_de_id).order_by(Mensagem.id.desc())
                           .limit(limite)))
-    return [("Pastor" if m.direcao == "entrada" else "Assessor",
-             m.texto.removeprefix(PREFIXO_ROBO).strip()[:300]) for m in reversed(msgs) if m.texto]
+    def texto(m: Mensagem) -> str:
+        t = m.texto.removeprefix(PREFIXO_ROBO).strip()
+        # respostas com dado restrito (fidelidade individual) nunca vão para a IA externa
+        return "[dado restrito]" if t.startswith(MARCA_RESTRITA) else t[:300]
+
+    return [("Pastor" if m.direcao == "entrada" else "Assessor", texto(m)) for m in reversed(msgs) if m.texto]
 
 
 def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> str:
@@ -97,7 +102,8 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
             res = coordenar(texto, ia, ctx)
             resposta, intencao = res.resposta, res.intencao
         enviar(s, canal, msg.chat_id, resposta)
-        execucao.intencao, execucao.saida = intencao, resposta
+        execucao.intencao = intencao
+        execucao.saida = "[dado restrito]" if resposta.startswith(MARCA_RESTRITA) else resposta
         s.add(execucao)
         s.commit()
         return f"respondido:{intencao}"

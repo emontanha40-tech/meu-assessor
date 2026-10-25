@@ -1,6 +1,7 @@
 """Automações agendadas da manhã:
 - AU-001 resumo diário (agenda de hoje + fechamento de ontem);
-- aniversariantes do dia, com a felicitação pronta — só PROPOSTA; o envio depende do pastor.
+- aniversariantes do dia, com a felicitação pronta — só PROPOSTA; o envio depende do pastor;
+- lembrete mensal dos boletins do Power BI, no dia em que costumam atualizar.
 
 O PC pode estar em suspensão no horário. Por isso, em vez de um disparo único, uma checagem
 a cada poucos minutos faz cada tarefa assim que possível — uma única vez por dia e só até
@@ -104,6 +105,26 @@ def propor_aniversarios(sessao_factory, canal, agora: datetime | None = None) ->
     return "proposto" if texto is not None else "pulado:ninguem_hoje"
 
 
+def lembrar_indicadores(sessao_factory, canal, agora: datetime | None = None) -> str:
+    """No dia em que cada boletim do Power BI costuma atualizar, avisa no grupo o que é preciso para a leitura."""
+    from assessor.indicadores import lembrete
+    from assessor.processamento import enviar  # evita import circular
+
+    cfg = get_settings()
+    agora = agora or datetime.now(FUSO)
+    if not cfg.grupo_id:
+        return "pulado:sem_grupo"
+    if not (_horario() <= agora.time() < LIMITE_HORA):
+        return "pulado:fora_do_horario"
+    with sessao_factory() as s:
+        boletins = lembrete.pendentes(s, agora.date())
+        for b, repeticao in boletins:
+            enviar(s, canal, cfg.grupo_id, lembrete.texto(b, agora.date(), repeticao))
+            lembrete.marcar(s, b, agora.date())
+    return "lembrado:" + ",".join(b.codigo + ("+" if r else "") for b, r in boletins) if boletins \
+        else "pulado:ja_lembrado"
+
+
 def iniciar(sessao_factory, canal_factory, agenda_factory) -> BackgroundScheduler:
     sched = BackgroundScheduler(timezone=FUSO)
 
@@ -112,7 +133,8 @@ def iniciar(sessao_factory, canal_factory, agenda_factory) -> BackgroundSchedule
         for nome, tarefa in (("pausas da rotina", lambda: atualizar_pausas(sessao_factory, agenda_factory)),
                              ("resumo diário", lambda: enviar_resumo_diario(sessao_factory, canal_factory(),
                                                                             agenda_factory)),
-                             ("aniversários", lambda: propor_aniversarios(sessao_factory, canal_factory()))):
+                             ("aniversários", lambda: propor_aniversarios(sessao_factory, canal_factory())),
+                             ("indicadores", lambda: lembrar_indicadores(sessao_factory, canal_factory()))):
             try:
                 r = tarefa()
                 if not r.startswith("pulado:fora") and not r.startswith("pulado:ja"):

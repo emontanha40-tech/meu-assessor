@@ -28,14 +28,19 @@ INSTRUCOES_PROMPT = """
 Se o pastor pedir uma AÇÃO (por texto ou áudio, com qualquer palavra), use intencao = "comando" e preencha:
 {"intencao": "comando", "comando": "<um de: enviar, pular, usar, mudar, validar_anp, ignorar_anp, revisar_anp,
 agenda_anp, calendario_eventos, meu_itinerario, pdf_anp, pdf_itinerario, aniversariantes, aniversariantes_semana,
-resumo, rotina, pausar_rotina, pausas_rotina, retomar_rotina,
-status, ajuda, conectar_agenda, confirmar, cancelar, listar_instrucoes, esquecer_instrucao, esclarecer>",
+resumo, rotina, pausar_rotina, pausas_rotina, retomar_rotina, estudos, visitas_mes, relatorio_mes,
+indicadores_oficiais, status, ajuda, conectar_agenda, confirmar, cancelar, listar_instrucoes, esquecer_instrucao, esclarecer>",
 "numeros": [], "todos": false, "letra": "", "inicio": "", "fim": "", "motivo": "",
 "texto_novo": "", "resposta": ""}
 Pausas da rotina: "pausa a rotina de 10 a 12/11, viagem a Maringá" → pausar_rotina com inicio/fim AAAA-MM-DD
 (use o CALENDÁRIO DE REFERÊNCIA) e motivo; "pausar a rotina" sem datas → pausar_rotina sem datas (eu procuro
 férias e viagens); "quais pausas tenho?" → pausas_rotina; "tira a pausa 2"/"volta a rotina da pausa 2" →
 retomar_rotina [2].
+"relatório do mês"/"me manda o relatório"/"indicadores" → relatorio_mes; "meus estudos" → estudos;
+"visitas do mês" → visitas_mes. (Registrar visita feita ou estudo é intencao acompanhamento, não comando.)
+"meus pontos"/"como está o 7mount"/"como ficou o boletim"/"em que monte estamos" → indicadores_oficiais (SÓ
+quando falar de pontos, monte ou boletim). "Visão geral do distrito", "como está Sertaneja", "quantos dizimistas
+em Uraí", "como estão os batismos" NÃO são comando: são intencao pastoral (consulta cruzada ACMS + Power BI).
 Exemplos: "pode mandar pra Sandra" → enviar [número da Sandra]; "manda pros dois"/"pode mandar" → enviar com
 todos=true; "não manda pra ela" → pular; "o contato certo é o segundo" → usar com letra "b"; "troca o texto da
 Sandra para ..." → mudar com texto_novo; "pode colocar os eventos da ANP" → validar_anp todos=true; "descarta o

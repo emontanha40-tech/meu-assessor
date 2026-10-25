@@ -4,12 +4,14 @@ Agentes ainda não construídos respondem com o estado real (etapa do roadmap),
 nunca com uma simulação de funcionalidade.
 """
 import re
+from calendar import monthrange
 
 from assessor import confirmacoes
 from assessor.agenda import pausas
-from assessor.agentes import agenda, comandos, institucional, membros, registro, resumo
+from assessor.agentes import acompanhamento, agenda, comandos, institucional, membros, registro, resumo
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
 from assessor.ia.provedor import ProvedorIA
+from assessor.indicadores import leituras
 from assessor.pastoral import aniversarios
 
 EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES, **pausas.EXECUTORES}
@@ -22,7 +24,8 @@ AGENTES: dict[str, tuple[str, str | None]] = {
     "comando": ("Comandos", None),
     "ensinar": ("Instruções do pastor", None),
     "pastoral": ("Membros, cargos e igrejas", None),
-    "indicadores": ("Indicadores e relatórios", "Etapa 5"),
+    "acompanhamento": ("Visitas, estudos bíblicos e relatório", None),
+    "indicadores": ("Indicadores oficiais", "Etapa 6"),
     "tarefas": ("Tarefas e projetos", "Etapa 5"),
     "financas": ("Finanças", "Etapa 6"),
     "documentos": ("Documentos", "Etapa 6"),
@@ -43,11 +46,17 @@ agenda (consultar ou marcar compromissos: reuniões, rotina, disponibilidade —
 pastoral ou um estudo bíblico, ex.: "marque uma visita pra família Silva sábado às 15h"),
 institucional (agenda/eventos oficiais da Associação),
 pastoral (perguntas sobre membros, igrejas, cargos e líderes: "telefone da Keila", "anciãos de Sertaneja",
-"quantos frequentes em Uraí", "aniversariantes de novembro", "como estão as igrejas" — exceto agendar, que é agenda),
-indicadores (números, metas, relatórios),
+"quantos frequentes em Uraí", "aniversariantes de novembro", "como estão as igrejas", "visão geral do distrito",
+"como está Sertaneja", "me fala de Congonhas", "quantos dizimistas em Uraí", "como estão os batismos",
+"fidelidade no dízimo por igreja", "fidelidade do João", "a Keila dizima?" — exceto
+agendar, que é agenda),
+acompanhamento (visita que o pastor JÁ FEZ — "visitei a irmã Keila hoje", "fui no hospital ver o seu João" —,
+estudos bíblicos — "comecei estudo com o João", "o João está na lição 5", "meus estudos" —, "quem eu não visito
+há mais tempo", "visitas do mês", "relatório do mês"/indicadores pastorais; marcar visita futura é agenda),
+indicadores (números OFICIAIS da Associação: Power BI, 7Mount, pontos, monte, metas, boletins, dizimistas do distrito),
 tarefas (perguntas sobre afazeres, projetos, prazos), financas (perguntas sobre receitas, despesas, contas,
 boletos — não é anotar um gasto/ganho, isso é registro), documentos (arquivos enviados,
-busca de documentos), fiscal (notas, impostos), pesquisa (buscar informação externa), comunicacao (enviar mensagens
+busca de documentos), fiscal (notas, impostos), pesquisa (buscar informação externa — NUNCA sobre as igrejas, membros ou indicadores do distrito: isso é pastoral), comunicacao (enviar mensagens
 ou e-mails a outras pessoas), comando (AÇÃO sobre algo pendente ou atalho — ver abaixo), ensinar (o pastor
 ensina como ele fala ou quer as coisas — ver abaixo), conversa (saudação, dúvida geral, pergunta sobre você).
 
@@ -65,9 +74,10 @@ O que você JÁ faz: consultar e marcar compromissos na Google Agenda (com confi
 diário às 06:30, ler o PDF da agenda da ANP, anotar ganhos e gastos (texto ou áudio) na planilha, dizer quanto
 entrou e saiu no mês, anotar ideias e tarefas, mostrar os aniversariantes (com o cadastro dos membros do ACMS)
 e enviar a felicitação de aniversário a cada pessoa SÓ quando o pastor manda ("enviar 1"), responder perguntas
-sobre membros, cargos e igrejas (telefone, cargos, contagens, listas).
-O que você AINDA NÃO faz: enviar outras mensagens ou e-mails para outras pessoas, registrar visitas e estudos
-bíblicos, relatórios de indicadores, guardar outros documentos. Se perguntarem se você faz algo dessa lista ou que não está
+sobre membros, cargos e igrejas (telefone, cargos, contagens, listas), registrar visitas feitas (com sigilo nos
+detalhes) e estudos bíblicos, dizer quem está há mais tempo sem visita e fazer o relatório pastoral do mês.
+O que você AINDA NÃO faz: enviar outras mensagens ou e-mails para outras pessoas, guardar outros documentos,
+relatório em PDF. Se perguntarem se você faz algo dessa lista ou que não está
 em nenhuma das duas, diga com clareza que ainda não faz — nunca diga que faz algo que não está em "JÁ faz".
 
 Jeito de falar na "resposta":
@@ -98,6 +108,10 @@ AJUDA = (
     "• *enviar 1 2* / *enviar todos* / *pular 2* / *mudar 1: seu texto*\n"
     "• quando eu não achar o WhatsApp, mostro seus contatos parecidos: *usar 3a* (ou *usar 3 nenhum*)\n"
     "• *aniversariantes* (hoje) / *aniversariantes da semana*\n\n"
+    "🏠 *Acompanhamento pastoral*\n"
+    "• \"visitei a irmã Keila hoje\" (detalhes sensíveis ficam com sigilo 🔒)\n"
+    "• \"comecei estudo com o João, série Está Escrito\" / \"o João está na lição 5\"\n"
+    "• *meus estudos* / *visitas do mês* / *relatório do mês* / \"quem eu não visito há mais tempo?\"\n\n"
     "👥 *Membros*\n"
     "• \"telefone da Keila\" / \"anciãos de Sertaneja\" / \"diretor de jovens de Uraí\"\n"
     "• \"quantos frequentes em Uraí?\" / \"quem está a resgatar em Congonhas?\" / \"como estão as igrejas?\"\n\n"
@@ -148,9 +162,15 @@ ATALHOS = {
     "aniversariantes_semana": {"aniversariantes da semana", "aniversarios da semana", "aniversários da semana"},
     "pausar_rotina": {"pausar rotina", "pausar a rotina", "pausa na rotina", "pausar minha rotina"},
     "pausas_rotina": {"pausas da rotina", "minhas pausas", "pausas", "pausas na rotina"},
+    "estudos": {"meus estudos", "estudos bíblicos", "estudos biblicos", "meus estudos bíblicos", "estudos"},
+    "visitas_mes": {"visitas do mês", "visitas do mes", "minhas visitas"},
+    "relatorio_mes": {"relatório do mês", "relatorio do mes", "relatório", "relatorio", "indicadores"},
+    "indicadores_oficiais": {"7mount", "7 mount", "pontos", "meus pontos", "pontos do 7mount", "boletim", "boletins",
+                             "power bi", "indicadores do power bi", "indicadores oficiais"},
 }
 PRECISA_BANCO = {"revisar_anp", "agenda_anp", "calendario_eventos", "meu_itinerario", "aniversariantes",
-                 "aniversariantes_semana", "pausar_rotina", "pausas_rotina"}
+                 "aniversariantes_semana", "pausar_rotina", "pausas_rotina", "estudos", "visitas_mes", "relatorio_mes",
+                 "indicadores_oficiais"}
 
 
 def _atalho(nome: str, ctx: Contexto) -> Resultado:
@@ -178,6 +198,15 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
         return institucional.listar(ctx, "anp")
     if nome == "meu_itinerario":
         return institucional.listar(ctx, "itinerario")
+    if nome in ("estudos", "visitas_mes", "relatorio_mes"):
+        hoje = ctx.agora.date()
+        ini, fim = hoje.replace(day=1), hoje.replace(day=monthrange(hoje.year, hoje.month)[1])
+        texto = (acompanhamento.estudos(ctx.s) if nome == "estudos" else
+                 acompanhamento.visitas_periodo(ctx.s, ini, fim) if nome == "visitas_mes" else
+                 acompanhamento.relatorio(ctx.s, ini, fim))
+        return Resultado("acompanhamento", texto, "acompanhamento")
+    if nome == "indicadores_oficiais":
+        return Resultado("indicadores", leituras.consultar(ctx.s), "indicadores")
     if nome == "pausar_rotina":
         return pausas.adaptar_agora(ctx)
     if nome == "pausas_rotina":
@@ -247,6 +276,10 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         return registro.situacao_do_mes(ctx)
     if intencao == "pastoral" and ctx.s is not None:
         return membros.responder(texto, ctx, ia)
+    if intencao == "acompanhamento" and ctx.s is not None:
+        return acompanhamento.responder(texto, ctx, ia)
+    if intencao == "indicadores" and ctx.s is not None:  # a mesma consulta cruzada (igreja, índice ou boletim)
+        return membros.responder(texto, ctx, ia)
     if intencao == "institucional" and ctx.s is not None:
         return institucional.listar(ctx)
     nome, etapa = AGENTES[intencao]
@@ -270,9 +303,16 @@ def _resposta_tipo_pdf(texto: str, ctx: Contexto, tipo: str | None = None) -> Re
     return _resolver_confirmacao(pend, "sim", ctx)
 
 
+APELIDOS_COMANDO = {"relatorio": "relatorio_mes", "relatório": "relatorio_mes", "relatorio_mensal": "relatorio_mes",
+                    "indicadores": "relatorio_mes", "visitas": "visitas_mes", "estudos_biblicos": "estudos",
+                    "7mount": "indicadores_oficiais", "pontos": "indicadores_oficiais", "boletim": "indicadores_oficiais",
+                    "meus_estudos": "estudos", "itinerario": "meu_itinerario", "agenda_associacao": "agenda_anp"}
+
+
 def _executar_comando(r: dict, ctx: Contexto, texto: str = "") -> Resultado:
     """Comando entendido de frase livre/áudio. Números são conferidos contra o que existe de fato."""
     c = str(r.get("comando") or "")
+    c = APELIDOS_COMANDO.get(c, c)  # nomes parecidos que a IA às vezes usa
     if c == "pausar_rotina" and ctx.s is not None and (ini := comandos.data_de(r.get("inicio"))) is not None:
         fim = comandos.data_de(r.get("fim")) or ini  # com datas é pausa direta; sem datas cai no atalho (proposta)
         return Resultado("rotina", pausas.pausar(ctx, ini, fim, str(r.get("motivo") or "")), "agenda")

@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     # Planilha "Meu Assessor" que recebe uma linha por registro (venda, gasto, ideia, tarefa, cliente)
     google_planilha_id: str = ""
 
+    # Microsoft 365 da igreja (app "Meu Assessor" no Azure do pastor; cliente público, só leitura de e-mail)
+    microsoft_client_id: str = "0163214d-d350-4931-8ac4-d0d93404aeb2"
+    # 127.0.0.1 e não "localhost": no PC do pastor, localhost resolve para IPv6 (::1), que o Docker não atende
+    microsoft_redirect_uri: str = "http://127.0.0.1:8000/microsoft/retorno"
+
     resumo_diario_hora: str = "06:30"
 
 

@@ -3,6 +3,7 @@
 Uso (dentro do container):
     python -m assessor.pastoral.importar_acms /dados/acms/contatos-acms.csv            # só mostra os totais
     python -m assessor.pastoral.importar_acms /dados/acms/contatos-acms.csv --gravar   # grava
+    ... --gravar --referencia=2026-11-02   # dia em que o CSV foi exportado do ACMS (padrão: hoje)
 
 Regras:
 - Pessoa = nome normalizado + data de nascimento. Reimportar atualiza, nunca duplica.
@@ -21,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assessor.anp.extracao import normalizar_titulo
-from assessor.models import Igreja, Lider, Membro
+from assessor.models import Igreja, Lider, LoteImportacao, Membro, MembroHistorico
 
 ORIGEM = "acms"
 SEM_IGREJA = {"Distrito"}  # vínculo distrital, não é igreja
@@ -114,10 +115,22 @@ def ler_csv(caminho: str | Path) -> list[PessoaLida]:
     return pessoas
 
 
-def importar(s: Session, pessoas: list[PessoaLida], gravar: bool = False) -> Resultado:
-    """Aplica tudo numa transação; sem `gravar`, desfaz no fim (a prévia é exatamente o que seria gravado)."""
+def _txt(v) -> str:
+    return v.isoformat() if isinstance(v, date) else "" if v is None else str(v)
+
+
+def importar(s: Session, pessoas: list[PessoaLida], gravar: bool = False, referencia: date | None = None,
+             arquivo: str = "") -> Resultado:
+    """Aplica tudo numa transação; sem `gravar`, desfaz no fim (a prévia é exatamente o que seria gravado).
+
+    Cada importação vira um lote com a data de referência (dia da exportação do ACMS) e cada diferença
+    em relação ao banco fica em `membro_historico` — reimportar nunca apaga o que era antes.
+    """
     res = Resultado()
     try:
+        lote = LoteImportacao(fonte="acms", referencia=referencia or date.today(), arquivo=str(arquivo)[:255])
+        s.add(lote)
+        s.flush()
         igrejas = {i.nome: i for i in s.scalars(select(Igreja))}
         for nome in sorted({p.igreja for p in pessoas} | {c.igreja for p in pessoas for c in p.cargos}):
             if nome not in SEM_IGREJA and nome not in igrejas:
@@ -142,10 +155,13 @@ def importar(s: Session, pessoas: list[PessoaLida], gravar: bool = False) -> Res
                 m = Membro(chave=p.chave, origem=ORIGEM, **novos_valores)
                 s.add(m)
                 s.flush()
+                s.add(MembroHistorico(membro_id=m.id, lote_id=lote.id, evento="novo"))
                 res.novos += 1
             else:
                 mudou = [c for c in CAMPOS if getattr(m, c) != novos_valores[c]]
                 for c in mudou:
+                    s.add(MembroHistorico(membro_id=m.id, lote_id=lote.id, evento="alterado", campo=c,
+                                          valor_antigo=_txt(getattr(m, c)), valor_novo=_txt(novos_valores[c])))
                     setattr(m, c, novos_valores[c])
                     res.campos_alterados[c] = res.campos_alterados.get(c, 0) + 1
                 if mudou:
@@ -169,7 +185,12 @@ def importar(s: Session, pessoas: list[PessoaLida], gravar: bool = False) -> Res
             res.por_igreja[p.igreja] = res.por_igreja.get(p.igreja, 0) + 1
             res.sem_celular += not p.celular
 
-        res.ausentes = sorted(m.nome for k, m in existentes.items() if k not in vistos and m.origem == ORIGEM)
+        sairam = [m for k, m in existentes.items() if k not in vistos and m.origem == ORIGEM]
+        res.ausentes = sorted(m.nome for m in sairam)
+        for m in sairam:  # não apaga: só registra que não veio nesta exportação
+            s.add(MembroHistorico(membro_id=m.id, lote_id=lote.id, evento="ausente"))
+        lote.resumo = (f"{len(pessoas)} pessoas: {res.novos} novas, {res.atualizados} atualizadas, "
+                       f"{res.iguais} iguais, {len(sairam)} fora do arquivo")
         if gravar:
             s.commit()
             res.gravado = True
@@ -200,5 +221,7 @@ if __name__ == "__main__":
 
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    ref = next((date.fromisoformat(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--referencia=")), None)
     with SessionLocal() as sessao:
-        print(texto_totais(importar(sessao, ler_csv(sys.argv[1]), gravar="--gravar" in sys.argv)))
+        print(texto_totais(importar(sessao, ler_csv(sys.argv[1]), gravar="--gravar" in sys.argv, referencia=ref,
+                                    arquivo=sys.argv[1])))

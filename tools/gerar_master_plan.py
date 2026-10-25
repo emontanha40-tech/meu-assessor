@@ -181,7 +181,10 @@ ATUALIZACOES = {
     "PA-001": ("Testado", "24/10: 7 igrejas, 291 pessoas (290 membros + secretária distrital), 261 cargos"),
     "PA-002": ("Testado", "Importador ACMS (CSV ;) com prévia; real: 291/261 gravados; Excel/Sheets genérico depois"),
     "PA-003": ("Testado", "Chave nome+nascimento; reimportação = 0 novas/291 iguais; ausentes só reportados"),
-    "TE-001": ("Testado", "148 testes passando no container"),
+    "TE-001": ("Testado", "159 testes passando no container"),
+    "PA-004": ("Testado", "Visitas (visita/enfermo/aconselhamento) e estudos bíblicos por frase livre; IA real 4/4"),
+    "PA-005": ("Testado", "Detalhes sensíveis cifrados (Fernet); listas mostram só resumo; abre só com pedido"),
+    "IN-001": ("Implementado", "Relatório do mês: visitas, estudos, batismos previstos, membros por classificação"),
     "FI-001": ("Implementado", "Ganhos/gastos pessoais com categoria (texto ou áudio), banco + planilha; IA real 5/5"),
     "W-009": ("Implementado", "Repasse ao n8n REMOVIDO (24/10): o robô registra direto"),
 }
@@ -272,7 +275,7 @@ SEGURANCA = [
     ("SEG-02", "Robô só lê o grupo autorizado; demais conversas são descartadas sem armazenar", "Em andamento"),
     ("SEG-03", "Nenhuma mensagem a terceiros sem autorização explícita", "Implementado (por desenho)"),
     ("SEG-04", "Nenhum pagamento/transferência automático", "Implementado (por desenho)"),
-    ("SEG-05", "Dados de aconselhamento em área separada e restrita", "Não iniciado"),
+    ("SEG-05", "Dados de aconselhamento em área separada e restrita", "Implementado (cifrado no banco)"),
     ("SEG-06", "Não usar dados sensíveis para classificar membros", "Implementado (por desenho)"),
     ("SEG-07", "Sem treinamento de modelo com dados pessoais", "Implementado (por desenho)"),
     ("SEG-08", "Tokens OAuth criptografados em repouso", "Não iniciado"),
@@ -299,8 +302,8 @@ ROADMAP = [
     ("Etapa 1", "Auditoria, planilha-mestre, arquitetura, núcleo FastAPI + WhatsApp", "Implementado"),
     ("Etapa 2", "Agenda: Google Calendar, rotina semanal, conflitos, resumo diário", "Testado"),
     ("Etapa 3", "PDF da agenda ANP: extração, versões, revisão, sincronização", "Implementado"),
-    ("Etapa 4", "Igrejas, membros, líderes, importação de planilhas", "Não iniciado"),
-    ("Etapa 5", "Visitas, estudos bíblicos, indicadores e relatórios", "Não iniciado"),
+    ("Etapa 4", "Igrejas, membros, líderes, importação de planilhas", "Testado"),
+    ("Etapa 5", "Visitas, estudos bíblicos, indicadores e relatórios", "Testado"),
     ("Etapa 6", "Finanças e documentos", "Não iniciado"),
     ("Etapa 7", "Painel web", "Não iniciado"),
     ("Etapa 8", "Homologação, backup, monitoramento", "Não iniciado"),
@@ -376,6 +379,15 @@ DECISOES = [
     (date(2026, 10, 24), "Datas diferentes entre PDF e secretaria: manter as duas e só avisar", "Decisão do usuário"),
     (date(2026, 10, 24), "Itinerário é a base: rotina pausa sozinha nos períodos fora e o culto ganha a igreja do dia "
      "(refeito 1x/dia e a cada itinerário novo; Google não é alterado)", "Decisão do usuário (AG-008)"),
+    (date(2026, 10, 24), "Visita: resumo administrativo à vista; saúde/aconselhamento só cifrado, abre só se pedir",
+     "Comando mestre + LGPD"),
+    (date(2026, 10, 24), "Visita liga ao cadastro só com nome único ('irmã', 'seu' ignorados); família/ambíguo fica "
+     "sem vínculo", "Técnica: não ligar à pessoa errada"),
+    (date(2026, 10, 24), "Filtro por igreja só quando a igreja está na mensagem atual", "Técnica: IA puxava da conversa"),
+    (date(2026, 10, 24), "Fórmula dos pontos 7Mount descoberta: 1000 × (valor − piso) ÷ (teto − piso); geral = média",
+     "Engenharia reversa (docs/indicadores)"),
+    (date(2026, 10, 24), "Leitura automática do Outlook da igreja bloqueada (encaminhamento e app exigem a TI); "
+     "segue leitura junto com o pastor + lembrete no dia 9 (C1S1) e 16 (BIM)", "Decisão do usuário"),
 ]
 
 # --------------------------------------------------------------------------
