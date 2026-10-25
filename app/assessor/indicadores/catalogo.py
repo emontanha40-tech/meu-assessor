@@ -39,6 +39,8 @@ CATALOGO: dict[str, tuple[Indicador, ...]] = {
         Indicador("instrutores", "Instrutores bíblicos"),
         Indicador("b_quali", "Batismos (qualidade)"),
         Indicador("b_quant", "Batismos (quantidade)"),
+        Indicador("presenca_es", "Presença na ES"),
+        Indicador("participacao_es", "Participação na ES"),
     ),
 }
 

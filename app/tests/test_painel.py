@@ -112,3 +112,45 @@ def test_reimportar_acms_guarda_historico(s, tmp_path):
     assert ("alterado", "classificacao", "1. Frequente", "2. Não frequente") in eventos
     assert any(e[1] == "igreja_id" for e in eventos)
     assert "ACMS de 01/12/2026" in painel.referencias(s)
+
+
+def test_ficha_e_distrito_trazem_fidelidade_e_es_por_igreja(s):
+    from assessor.models import FidelidadeMembro, PresencaES
+    from assessor.pastoral import escola_sabatina
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    ms = list(s.scalars(select(Membro).filter_by(igreja_id=sert.id)))
+    s.add_all([FidelidadeMembro(membro_id=m.id, periodo="2026-09", tipo="dizimo", meses=12 if i < 6 else 1)
+               for i, m in enumerate(ms)])
+    s.add_all([PresencaES(nome=m.nome, membro_id=m.id, igreja_id=sert.id, periodo="2026-09",
+                          presenca=100 if i < 2 else 0, tem_licao=i < 3) for i, m in enumerate(ms)])
+    leituras.gravar(s, {"periodo": "2026-09", "boletim": "bim", "origem": "Power BI BIM, atualizado em 16/10/2026",
+                        "igrejas": [{"nome": "Sertaneja", "indicadores": {"dizimistas": {"valor": 46},
+                                                                          "presenca_es": {"valor": 66}}},
+                                    {"nome": "Uraí", "indicadores": {"dizimistas": {"valor": 62},
+                                                                     "presenca_es": {"valor": 58},
+                                                                     "participacao_es": {"valor": 50}}}]})
+    s.commit()
+    r = painel.ficha_igreja(s, sert, HOJE)
+    assert "💰 Fidelidade (ACMS, 12 meses): dízimo regular 6 de 9 (67%)" in r
+    assert "📖 Escola Sabatina (set/2026, Minha ES): 9 matriculados · 2 vieram ao menos uma vez" in r
+    d = painel.visao_distrito(s, HOJE)
+    assert "• Sertaneja: 9 · 89% · 509 pts · 46% · — · 66% · 67%" in d
+    assert "• Uraí: 1 · 0% · sem C1S1 · 62% · — · 58% · —" in d
+    ura = s.scalar(select(Igreja).filter_by(nome="Uraí"))
+    e = escola_sabatina.resumo_igreja(s, ura.id)
+    assert "Escola Sabatina — Uraí* (setembro/2026, Power BI Integrados)" in e
+    assert "Presença: *58%* · Participação: *50%*" in e
+    d = escola_sabatina.resumo_igreja(s, None)
+    assert "distrito por igreja* (setembro/2026, Power BI Integrados)" in d
+    assert "• Sertaneja: 66% · —\n• Uraí: 58% · 50%" in d
+    assert "Lista por pessoa (Minha ES): Sertaneja" in d
+
+
+def test_igreja_citada_na_frase_quando_a_ia_esquece():
+    from assessor.agentes.membros import _igreja_citada
+    igrejas = ["Cornélio Procópio", "Nova Fátima", "Santa Mariana", "Uraí", "Vila Independência"]
+    assert _igreja_citada("fidelidade nos dízimos de Nova Fátima", igrejas) == "Nova Fátima"
+    assert _igreja_citada("presença na ES de cornelio", igrejas) == "Cornélio Procópio"
+    assert _igreja_citada("como está a ES de Urai?", igrejas) == "Uraí"
+    assert _igreja_citada("presença na ES por igreja", igrejas) == ""
+    assert _igreja_citada("uma nova lista da vila", igrejas) == ""

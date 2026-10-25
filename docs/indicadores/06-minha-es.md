@@ -50,6 +50,19 @@ Diagnóstico parcial de outubro (painel, 24/10): Presença 18,3% · Comunhão 12
 3. **Cornélio Procópio tem 47% dos membros do distrito**: cada ponto aqui pesa no 7Mount do distrito.
 4. Este sistema é a **origem** dos indicadores de relato. Lançar a chamada toda semana é a alavanca mais barata.
 
+## Importação por pessoa (25/10/2026)
+
+Relatório **Presença** (Excel) importado no assessor (`assessor/pastoral/escola_sabatina.py`, tabela `presenca_es`):
+setembro/2026, Cornélio Procópio — **171 matriculados** (139 batizados, 32 interessados), 138 ligados ao cadastro
+do ACMS. Presença no mês: 84 vieram ao menos uma vez (49%), 32 em todos os sábados, 87 em nenhum. Com lição: 71.
+**Discipulando e estudo bíblico: 0 marcados** — confirma o relato não lançado em setembro.
+O arquivo do sistema repete cada pessoa numa segunda linha zerada; a importação fica com a linha de maior presença.
+E-mail e telefone da planilha não são guardados.
+
+No WhatsApp: "como está a Escola Sabatina", "o Pedro vem à ES?" (só a pessoa pedida, fora do histórico da IA) e
+"quem devo reclassificar" (fora de Frequente no ACMS, mas vem à ES ou dizima 4+ meses): **18 pessoas** em
+Cornélio Procópio.
+
 ## Próximos passos
 
 - Se a conta der acesso às outras igrejas (seletor de igreja), repetir a leitura para as 7.

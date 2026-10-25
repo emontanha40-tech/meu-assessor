@@ -59,4 +59,9 @@ Anotar a data de chegada de cada e-mail para confirmar o ciclo de atualização 
    "Nome de Membros", Excel, Mostrar Todo Distrito. O arquivo cai em Downloads; mover para `app/dados/acms/` e:
    `docker compose exec -T app python -m assessor.mordomia.fidelidade /app/dados/acms/<arquivo>.xlsx --periodo=AAAA-MM [--tipo=oferta]`
    (grava só os meses com lançamento; valores do Excel são ignorados). Nunca colar nomes ou valores em documento.
+5. Escola Sabatina: no Minha ES, Relatórios → Presença → mês fechado → "Exporta para o Excel". O botão tenta abrir
+   aba nova (o navegador bloqueia): montar o endereço `/relatorio_presenca_excel?...` a partir do formulário e
+   abrir na própria aba; o arquivo cai em Downloads. Mover para `app/dados/es/` e:
+   `docker compose exec -T app python -m assessor.pastoral.escola_sabatina /app/dados/es/<arquivo>.xls --periodo=AAAA-MM "--igreja=Cornélio Procópio"`
+   (a conta do pastor no Minha ES abre só Cornélio Procópio).
 4. Atualizar `docs/indicadores/` se aparecer indicador novo, mudança de fórmula ou de meta.

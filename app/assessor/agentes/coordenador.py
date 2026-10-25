@@ -48,7 +48,8 @@ institucional (agenda/eventos oficiais da Associação),
 pastoral (perguntas sobre membros, igrejas, cargos e líderes: "telefone da Keila", "anciãos de Sertaneja",
 "quantos frequentes em Uraí", "aniversariantes de novembro", "como estão as igrejas", "visão geral do distrito",
 "como está Sertaneja", "me fala de Congonhas", "quantos dizimistas em Uraí", "como estão os batismos",
-"fidelidade no dízimo por igreja", "fidelidade do João", "a Keila dizima?" — exceto
+"fidelidade no dízimo por igreja", "fidelidade do João", "a Keila dizima?", "como está a Escola Sabatina",
+"o Pedro vem à ES?", "quem devo reclassificar" — exceto
 agendar, que é agenda),
 acompanhamento (visita que o pastor JÁ FEZ — "visitei a irmã Keila hoje", "fui no hospital ver o seu João" —,
 estudos bíblicos — "comecei estudo com o João", "o João está na lição 5", "meus estudos" —, "quem eu não visito

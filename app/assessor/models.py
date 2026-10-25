@@ -131,6 +131,31 @@ class FidelidadeMembro(Base):
     lote_id: Mapped[int | None] = mapped_column(ForeignKey("lote_importacao.id"))
 
 
+class PresencaES(Base):
+    """Participação de uma pessoa na Escola Sabatina num mês (relatório de Presença do Minha ES).
+
+    membro_id fica vazio quando o nome não bate com uma pessoa só do cadastro (ou é interessado).
+    """
+
+    __tablename__ = "presenca_es"
+    __table_args__ = (UniqueConstraint("nome", "periodo", name="uq_presenca_es"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int | None] = mapped_column(ForeignKey("membro.id"), index=True)
+    nome: Mapped[str] = mapped_column(String(160))
+    igreja_id: Mapped[int | None] = mapped_column(ForeignKey("igreja.id"))
+    periodo: Mapped[str] = mapped_column(String(7))  # AAAA-MM
+    presenca: Mapped[int] = mapped_column(Integer, default=0)  # % dos sábados do mês (0, 25, 50, 75, 100)
+    batizado: Mapped[bool] = mapped_column(Boolean, default=False)
+    tem_licao: Mapped[bool] = mapped_column(Boolean, default=False)
+    assinatura: Mapped[bool] = mapped_column(Boolean, default=False)
+    discipulando: Mapped[bool] = mapped_column(Boolean, default=False)
+    discipulado_ativo: Mapped[bool] = mapped_column(Boolean, default=False)
+    estudo_biblico: Mapped[bool] = mapped_column(Boolean, default=False)
+    amigo_fe: Mapped[bool] = mapped_column(Boolean, default=False)
+    lote_id: Mapped[int | None] = mapped_column(ForeignKey("lote_importacao.id"))
+
+
 class LoteImportacao(Base):
     """Cada arquivo importado (ACMS, Power BI…). A data de referência é a "foto" que o dado representa."""
 

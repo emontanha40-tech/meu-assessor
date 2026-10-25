@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from assessor.indicadores.catalogo import BOLETINS, CATALOGO
 from assessor.indicadores.lembrete import MESES
-from assessor.models import EstudoBiblico, Igreja, IndicadorValor, Lider, LoteImportacao, Membro, Visita
+from assessor.models import (EstudoBiblico, FidelidadeMembro, Igreja, IndicadorValor, Lider, LoteImportacao, Membro,
+                             PresencaES, Visita)
 
 CLASSES = (("1.", "frequentes"), ("2.", "não frequentes"), ("5.", "a resgatar"), ("3.", "a transferir"))
 
@@ -141,6 +142,42 @@ def _linha_bim(of: dict[str, IndicadorValor]) -> list[str]:
     return [cab] + (["   " + " · ".join(itens)] if itens else [])
 
 
+def _regulares(s: Session, igreja_id: int | None, tipo: str) -> tuple[int, int] | None:
+    """(regulares 4+ meses, total) na fidelidade do ACMS; None se ainda não importada."""
+    periodo = s.scalar(select(func.max(FidelidadeMembro.periodo)).where(FidelidadeMembro.tipo == tipo))
+    if periodo is None:
+        return None
+    q = (select(FidelidadeMembro.meses).join(Membro, Membro.id == FidelidadeMembro.membro_id)
+         .where(FidelidadeMembro.periodo == periodo, FidelidadeMembro.tipo == tipo, Membro.e_membro))
+    if igreja_id:
+        q = q.where(Membro.igreja_id == igreja_id)
+    meses = list(s.scalars(q))
+    return sum(1 for m in meses if m >= 4), len(meses)
+
+
+def _bloco_fidelidade(s: Session, igreja_id: int | None) -> list[str]:
+    partes = []
+    for tipo, rotulo in (("dizimo", "dízimo"), ("oferta", "oferta")):
+        r = _regulares(s, igreja_id, tipo)
+        if r and r[1]:
+            partes.append(f"{rotulo} regular {r[0]} de {r[1]} ({round(100 * r[0] / r[1])}%)")
+    return [f"💰 Fidelidade (ACMS, 12 meses): " + " · ".join(partes)] if partes else []
+
+
+def _bloco_es(s: Session, igreja_id: int | None) -> list[str]:
+    """Escola Sabatina por pessoa (Minha ES), quando a igreja foi importada."""
+    periodo = s.scalar(select(func.max(PresencaES.periodo)).where(PresencaES.igreja_id == igreja_id)) \
+        if igreja_id else None
+    if periodo is None:
+        return []
+    regs = list(s.scalars(select(PresencaES).where(PresencaES.igreja_id == igreja_id,
+                                                   PresencaES.periodo == periodo)))
+    vieram = sum(1 for r in regs if r.presenca > 0)
+    return [f"📖 Escola Sabatina ({_mes(periodo)}, Minha ES): {len(regs)} matriculados · {vieram} vieram ao menos "
+            f"uma vez · {sum(1 for r in regs if r.presenca == 100)} todos os sábados · "
+            f"{sum(r.tem_licao for r in regs)} com lição · {sum(r.discipulando for r in regs)} discipulando"]
+
+
 def _cruzamentos(s: Session, igreja_id: int | None, of_c1s1: dict[str, IndicadorValor]) -> list[str]:
     """Leituras que só aparecem juntando ACMS e Power BI (datas diferentes: são aproximações)."""
     out = []
@@ -165,6 +202,8 @@ def ficha_igreja(s: Session, igreja: Igreja, hoje: date) -> str:
     linhas = [f"⛪ *{igreja.nome}*", *_bloco_cadastro(s, igreja.id, hoje)]
     linhas += _linha_c1s1(of_c) or ["🏔️ 7Mount (C1S1): esta igreja não aparece na tabela do boletim."]
     linhas += _linha_bim(of_b)
+    linhas += _bloco_fidelidade(s, igreja.id)
+    linhas += _bloco_es(s, igreja.id)
     linhas += _cruzamentos(s, igreja.id, of_c)
     linhas += _bloco_acompanhamento(s, igreja.id, hoje)
     return "\n".join(linhas + ["", referencias(s)])
@@ -179,7 +218,9 @@ def visao_distrito(s: Session, hoje: date) -> str:
                       (f" · Integrados: {b_dist['geral'].pontos} pts · {b_dist['geral'].monte}"
                        if b_dist.get("geral") else ""))
     linhas += _bloco_cadastro(s, None, hoje)
-    linhas += ["", "*Por igreja* (membros · frequentes · C1S1 · dizimistas · comunhão)"]
+    linhas += _bloco_fidelidade(s, None)
+    linhas += ["", "*Por igreja* (membros · frequentes · C1S1 · dizimistas · comunhão · presença ES · "
+                   "dízimo regular ACMS)"]
     for i in s.scalars(select(Igreja).order_by(Igreja.nome)):
         ms = _membros(s, i.id)
         freq = sum(1 for m in ms if m.classificacao.startswith("1."))
@@ -187,8 +228,11 @@ def visao_distrito(s: Session, hoje: date) -> str:
         pts = f"{oc['geral'].pontos} pts" if oc.get("geral") else "sem C1S1"
         diz = _pct(ob["dizimistas"].valor) if ob.get("dizimistas") else "—"
         com = _pct(ob["comunhao"].valor) if ob.get("comunhao") else "—"
+        pres = _pct(ob["presenca_es"].valor) if ob.get("presenca_es") else "—"
+        reg = _regulares(s, i.id, "dizimo")
+        fid = f"{round(100 * reg[0] / reg[1])}%" if reg and reg[1] else "—"
         pfreq = f"{round(100 * freq / len(ms))}%" if ms else "—"
-        linhas.append(f"• {i.nome}: {len(ms)} · {pfreq} · {pts} · {diz} · {com}")
+        linhas.append(f"• {i.nome}: {len(ms)} · {pfreq} · {pts} · {diz} · {com} · {pres} · {fid}")
     linhas += ["", *_bloco_acompanhamento(s, None, hoje), "", referencias(s)]
     return "\n".join(linhas)
 

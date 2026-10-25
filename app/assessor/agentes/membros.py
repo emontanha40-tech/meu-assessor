@@ -15,6 +15,7 @@ from assessor import auditoria
 from assessor.agentes.base import Contexto, Resultado, com_historico
 from assessor.indicadores import leituras, painel
 from assessor.mordomia import fidelidade
+from assessor.pastoral import escola_sabatina
 from assessor.anp.extracao import normalizar_titulo
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import Igreja, Lider, Membro
@@ -36,7 +37,7 @@ Indicadores oficiais (código: nome): {indicadores}
 
 Responda SOMENTE com JSON:
 {{"acao": "pessoa|cargo|oficiais|contar|listar|aniversarios|igrejas|igreja|indicador|boletim|fidelidade|
-fidelidade_pessoa|outro", "nome": "", "igreja": "", "cargos": [], "departamentos": [], "classificacao": "", "sexo": "",
+fidelidade_pessoa|escola_sabatina|es_pessoa|revisar_classificacao|outro", "nome": "", "igreja": "", "cargos": [], "departamentos": [], "classificacao": "", "sexo": "",
 "mes": 0, "indicador": "", "tipo": ""}}
 
 - pessoa: perguntas sobre alguém pelo nome ("telefone da Keila", "quem é o Joaquim"). nome = como foi dito.
@@ -59,9 +60,16 @@ fidelidade_pessoa|outro", "nome": "", "igreja": "", "cargos": [], "departamentos
   tipo = "dizimo" ou "oferta" (vazio = dizimo).
 - fidelidade_pessoa: a fidelidade de UMA pessoa pelo nome ("fidelidade do João Pereira", "a Keila dizima?",
   "quantos meses o Pedro dizimou"). nome = como foi dito; tipo = "dizimo", "oferta" ou vazio (os dois).
+- escola_sabatina: a Escola Sabatina de uma igreja ou do distrito ("como está a Escola Sabatina", "presença na ES
+  de Cornélio", "quantos vieram à ES", "quem tem lição"). igreja = vazio para o distrito.
+- es_pessoa: a participação de UMA pessoa na ES ("o Pedro vem à Escola Sabatina?", "presença da Maria na ES").
+- revisar_classificacao: quem está fora de "Frequente" mas vem à ES ou dizima ("quem devo reclassificar",
+  "revisar classificação", "quem está como não frequente mas vem").
 - boletim: SÓ quando falar de pontos, monte, 7Mount ou boletim ("como ficou o boletim", "meus pontos", "em que
   monte estamos"). "Visão geral do distrito", "como está o distrito", "resumo das igrejas" → igrejas (não boletim).
-- igreja = vazio quando for o distrito todo. sexo = "M" ou "F" ou vazio.
+- igreja: SEMPRE que a frase citar uma igreja da lista, em qualquer ação (inclusive fidelidade e
+  escola_sabatina), igreja = o nome exato da lista ("dízimos de Nova Fátima" → "Nova Fátima").
+  igreja = vazio quando for o distrito todo ou "por igreja". sexo = "M" ou "F" ou vazio.
 - Se a mensagem for continuação ("e de Uraí?", "o segundo"), use a conversa recente."""
 
 
@@ -84,6 +92,14 @@ def _igreja_id(s: Session, nome: str) -> int | None:
     return -1  # pediu uma igreja que não existe
 
 
+def _igreja_citada(texto: str, igrejas: list[str]) -> str:
+    """A igreja citada na frase, quando a IA não preencheu (nome inteiro ou palavra própria, como "Fátima")."""
+    frase = f" {normalizar_titulo(texto)} "
+    achadas = [i for i in igrejas if f" {normalizar_titulo(i)} " in frase
+               or any(len(p) >= 6 and f" {p} " in frase for p in normalizar_titulo(i).split())]
+    return achadas[0] if len(achadas) == 1 else ""
+
+
 def _nome_igreja(s: Session, igreja_id: int | None) -> str:
     return s.get(Igreja, igreja_id).nome if igreja_id else "Distrito"
 
@@ -98,6 +114,8 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
                             **{k: json.dumps(v, ensure_ascii=False) for k, v in listas.items()})
     r = ia.json_chat(sistema, com_historico(ctx, texto))
     acao = str(r.get("acao", "outro"))
+    if not r.get("igreja") and acao not in ("pessoa", "fidelidade_pessoa", "es_pessoa"):
+        r["igreja"] = _igreja_citada(texto, listas["igrejas"])
     igreja_id = _igreja_id(s, str(r.get("igreja") or ""))
     if igreja_id == -1:
         return Resultado("pastoral", f"Não achei a igreja \"{r.get('igreja')}\". As do distrito são: "
@@ -128,6 +146,13 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
         texto_r = painel.visao_distrito(s, ctx.agora.date())
     elif acao == "boletim":
         texto_r = leituras.consultar(s)
+    elif acao == "escola_sabatina":
+        texto_r = escola_sabatina.resumo_igreja(s, igreja_id)
+    elif acao == "es_pessoa":
+        texto_r = escola_sabatina.pessoa(s, str(r.get("nome") or ""))
+        auditoria.registrar(s, "es.pessoa", str(r.get("nome") or "")[:120], "consulta individual")
+    elif acao == "revisar_classificacao":
+        texto_r = escola_sabatina.revisar_classificacao(s, igreja_id)
     elif acao == "fidelidade":
         tipo = r.get("tipo") if r.get("tipo") in fidelidade.TIPOS else "dizimo"
         texto_r = fidelidade.por_igreja(s, igreja_id, tipo)
