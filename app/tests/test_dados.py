@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -107,3 +107,34 @@ def test_resumo_do_boletim(s):
     assert (diz["valor"], diz["pontos"], diz["pontos_pela_formula"]) == (47, 937, False)
     assert [i["nome"] for i in d["igrejas"]] == ["Sertaneja"]  # só quem tem a pontuação geral
     assert leituras.dados_resumo(s, "2026-01", "bim") is None
+
+
+def test_membros_pessoa_cargo_contagem_lista_e_aniversarios(s):
+    from datetime import date
+
+    from assessor.agentes import membros, membros_whatsapp
+    from assessor.models import Lider
+    ana = s.scalar(select(Membro).filter_by(nome="Ana Lima"))
+    ana.data_nascimento, ana.wa_destino = date(1990, 11, 3), "5543999990000"
+    s.add(Lider(membro_id=ana.id, nome=ana.nome, igreja_id=ana.igreja_id, cargo="Ancião(a)", departamento="Igreja"))
+    s.commit()
+    hoje = date(2026, 10, 25)
+    p = membros.dados_pessoa(s, "Ana Lima", hoje)
+    assert sem_formatacao(p) and p["pessoa"]["idade"] == 35 and p["pessoa"]["whatsapp"] == "5543999990000"
+    assert p["pessoa"]["cargos"] == [{"cargo": "Ancião(a)", "departamento": "Igreja", "outra_igreja": None}]
+    assert membros.dados_pessoa(s, "Ana", hoje)["opcoes"] == [{"nome": "Ana Lima", "igreja": "Sertaneja"},
+                                                            {"nome": "Ana Souza", "igreja": "Sertaneja"}]
+    c = membros.dados_por_cargo(s, ["Ancião(a)"], [], None)
+    assert sem_formatacao(c) and [x["nome"] for x in c["pessoas"]] == ["Ana Lima"] and c["por_igreja"] is True
+    n = membros.dados_contar(s, None, "", "")
+    assert n["total"] == 3 and {"classificacao": "Frequente", "total": 2} in n["por_classificacao"]
+    a = membros.dados_aniversarios_mes(s, 11, 2026, None)
+    assert a["aniversariantes"] == [{"data": "2026-11-03", "id": ana.id, "nome": "Ana Lima", "idade": 36,
+                                     "igreja": "Sertaneja"}]
+    # o grupo mostra até 40 nomes; os dados trazem a lista completa (o aplicativo pagina)
+    sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    s.add_all([Membro(nome=f"Pessoa {i:02d}", igreja_id=sert.id, classificacao="1. Frequente") for i in range(45)])
+    s.commit()
+    lista = membros.dados_listar(s, sert.id, "", "")
+    assert len(lista["pessoas"]) == 47 and sem_formatacao(lista)
+    assert "… e mais 7." in membros_whatsapp.listar(lista)

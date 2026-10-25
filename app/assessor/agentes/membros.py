@@ -12,16 +12,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assessor import auditoria
+from assessor.agentes import membros_whatsapp
 from assessor.agentes.base import Contexto, Resultado, com_historico
-from assessor.comum import MESES, buscar_por_nome, igreja_por_nome, normalizar as normalizar_titulo
+from assessor.comum import buscar_por_nome, igreja_por_nome, normalizar as normalizar_titulo
 from assessor.indicadores import leituras, painel
 from assessor.mordomia import fidelidade
 from assessor.pastoral import escola_sabatina
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import Igreja, Lider, Membro
-from assessor.pastoral.aniversarios import _idade, _telefone_legivel, aniversariantes
+from assessor.pastoral.aniversarios import _idade, aniversariantes
 
-MAX_LISTA = 40
 
 PROMPT = """Você traduz perguntas de um pastor sobre os membros do distrito num pedido estruturado.
 Hoje é {hoje}. Use SOMENTE os valores exatos das listas abaixo (copie igual, inclusive maiúsculas).
@@ -170,57 +170,52 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
 
 
 # ---------------- consultas (só leitura) ----------------
+# Cada consulta tem a parte de dados (dados_*, lista completa, para o aplicativo) e o texto do grupo
+# (membros_whatsapp.py, que mostra até MAX_LISTA nomes).
 
-def _cargos_de(s: Session, m: Membro) -> list[str]:
-    linhas = s.scalars(select(Lider).where(Lider.membro_id == m.id).order_by(Lider.departamento))
-    return [f"{l.cargo} – {l.departamento}" + (f" ({_nome_igreja(s, l.igreja_id)})" if l.igreja_id != m.igreja_id
-                                                 else "") for l in linhas]
+def _dados_ficha(s: Session, m: Membro, hoje: date) -> dict:
+    cargos = [{"cargo": l.cargo, "departamento": l.departamento,
+               "outra_igreja": _nome_igreja(s, l.igreja_id) if l.igreja_id != m.igreja_id else None}
+              for l in s.scalars(select(Lider).where(Lider.membro_id == m.id).order_by(Lider.departamento))]
+    return {"id": m.id, "nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id),
+            "nascimento": m.data_nascimento.isoformat() if m.data_nascimento else None,
+            "idade": _idade(m, hoje) if m.data_nascimento else None,
+            "whatsapp": m.wa_destino or None,
+            "telefones_acms": ", ".join(t for t in (m.celular, m.outros_telefones) if t),
+            "email": m.email or "", "cargos": cargos,
+            "situacao": m.classificacao.split(". ", 1)[-1] if m.classificacao else "",
+            "batismo": m.data_batismo.isoformat() if m.data_batismo else None, "e_membro": m.e_membro}
 
 
-def _ficha(s: Session, m: Membro, hoje: date) -> str:
-    linhas = [f"*{m.nome}* — {_nome_igreja(s, m.igreja_id)}"]
-    if m.data_nascimento:
-        linhas.append(f"• Nascimento: {m.data_nascimento:%d/%m/%Y} ({_idade(m, hoje)} anos)")
-    numero = m.wa_destino or ""
-    if numero:
-        linhas.append(f"• WhatsApp: {_telefone_legivel(numero)} — wa.me/{numero}")
-    elif m.celular or m.outros_telefones:
-        tel = ", ".join(t for t in (m.celular, m.outros_telefones) if t)
-        linhas.append(f"• Telefone no ACMS: {tel} (sem WhatsApp confirmado)")
-    else:
-        linhas.append("• Sem telefone no cadastro")
-    if m.email:
-        linhas.append(f"• E-mail: {m.email}")
-    if cargos := _cargos_de(s, m):
-        linhas.append("• Cargos: " + "; ".join(cargos))
-    situacao = m.classificacao.split(". ", 1)[-1] if m.classificacao else ""
-    extras = [x for x in (situacao, f"batismo {m.data_batismo:%d/%m/%Y}" if m.data_batismo else "") if x]
-    if extras:
-        linhas.append("• " + " · ".join(extras))
-    if not m.e_membro:
-        linhas.append("• Não é membro (só cargo distrital)")
-    return "\n".join(linhas)
+def dados_pessoa(s: Session, nome: str, hoje: date) -> dict:
+    """A ficha da pessoa pedida; com vários nomes parecidos (até 8), só os nomes para escolher."""
+    achados = buscar_por_nome(s, nome)
+    d = {"pedido": nome, "achados": len(achados), "opcoes": [], "pessoa": None}
+    if len(achados) == 1:
+        d["pessoa"] = _dados_ficha(s, achados[0], hoje)
+    elif 1 < len(achados) <= 8:
+        d["opcoes"] = [{"nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id)} for m in achados]
+    return d
 
 
 def pessoa(s: Session, nome: str, hoje: date) -> str:
-    achados = buscar_por_nome(s, nome)
-    if not achados:
-        return f"Não achei ninguém com \"{nome}\" no cadastro."
-    if len(achados) == 1:
-        return _ficha(s, achados[0], hoje)
-    if len(achados) > 8:
-        return f"Achei {len(achados)} pessoas com \"{nome}\". Me fala o sobrenome ou a igreja."
-    opcoes = "\n".join(f"• {m.nome} ({_nome_igreja(s, m.igreja_id)})" for m in achados)
-    return f"Achei {len(achados)} pessoas com \"{nome}\":\n{opcoes}\n\nDe qual você quer saber?"
+    return membros_whatsapp.pessoa(dados_pessoa(s, nome, hoje))
 
 
 MAX_CARGOS_NO_TITULO = 4
 
 
-def por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int | None, todos: bool = False) -> str:
-    """Quem ocupa os cargos pedidos. Cada pessoa aparece uma vez, com os cargos dela embaixo."""
-    if not todos and not cargos and not deptos:
-        return "Não reconheci esse cargo. Exemplos: anciãos, diáconos, tesoureiro, diretor de jovens, professores."
+def dados_por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int | None,
+                    todos: bool = False) -> dict:
+    """Quem ocupa os cargos pedidos. Cada pessoa aparece uma vez, com os cargos dela."""
+    if todos or len(cargos) + len(deptos) > MAX_CARGOS_NO_TITULO:
+        titulo = "Líderes e oficiais"
+    else:
+        titulo = " / ".join(cargos) + (" de " if cargos and deptos else "") + " / ".join(deptos)
+    d = {"valido": bool(todos or cargos or deptos), "titulo": titulo, "por_igreja": not igreja_id,
+         "onde": _nome_igreja(s, igreja_id) if igreja_id else "distrito", "pessoas": []}
+    if not d["valido"]:
+        return d
     q = select(Lider).join(Membro, Membro.id == Lider.membro_id)
     if cargos:
         q = q.where(Lider.cargo.in_(cargos))
@@ -228,32 +223,21 @@ def por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int |
         q = q.where(Lider.departamento.in_(deptos))
     if igreja_id:
         q = q.where(Lider.igreja_id == igreja_id)
-    linhas_l = list(s.scalars(q.order_by(Lider.departamento, Lider.cargo)))
-    onde = _nome_igreja(s, igreja_id) if igreja_id else "distrito"
-    if todos or len(cargos) + len(deptos) > MAX_CARGOS_NO_TITULO:
-        titulo = "Líderes e oficiais"
-    else:
-        titulo = " / ".join(cargos) + (" de " if cargos and deptos else "") + " / ".join(deptos)
-    if not linhas_l:
-        return f"Ninguém como {titulo.lower()} em {onde} no cadastro."
-
     por_pessoa: dict[int, list[Lider]] = {}
-    for l in linhas_l:
+    for l in s.scalars(q.order_by(Lider.departamento, Lider.cargo)):
         por_pessoa.setdefault(l.membro_id, []).append(l)
-    pessoas = sorted(por_pessoa, key=lambda mid: normalizar_titulo(s.get(Membro, mid).nome))
-    plural = "pessoa" if len(pessoas) == 1 else "pessoas"
-    saida = [f"*{titulo} — {onde}* ({len(pessoas)} {plural})"]
-    for mid in pessoas[:MAX_LISTA]:
+    for mid in sorted(por_pessoa, key=lambda mid: normalizar_titulo(s.get(Membro, mid).nome)):
         m = s.get(Membro, mid)
-        contato = _telefone_legivel(m.wa_destino) if m.wa_destino else "sem WhatsApp"
-        igreja = "" if igreja_id else f" ({_nome_igreja(s, m.igreja_id)})"
-        saida.append(f"\n*{m.nome}*{igreja} · {contato}")
-        for l in por_pessoa[mid]:
-            outra = f" ({_nome_igreja(s, l.igreja_id)})" if not igreja_id and l.igreja_id != m.igreja_id else ""
-            saida.append(f"   • {l.cargo} – {l.departamento}{outra}")
-    if len(pessoas) > MAX_LISTA:
-        saida.append(f"\n… e mais {len(pessoas) - MAX_LISTA} pessoas. Filtra por igreja ou cargo pra ver todos.")
-    return "\n".join(saida)
+        d["pessoas"].append({
+            "id": m.id, "nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id), "whatsapp": m.wa_destino or None,
+            "cargos": [{"cargo": l.cargo, "departamento": l.departamento,
+                        "outra_igreja": _nome_igreja(s, l.igreja_id) if l.igreja_id != m.igreja_id else None}
+                       for l in por_pessoa[mid]]})
+    return d
+
+
+def por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int | None, todos: bool = False) -> str:
+    return membros_whatsapp.por_cargo(dados_por_cargo(s, cargos, deptos, igreja_id, todos))
 
 
 def _filtrar(s: Session, igreja_id: int | None, classificacao: str, sexo: str):
@@ -278,41 +262,47 @@ def _descr(s, igreja_id, classificacao, sexo) -> str:
     return " ".join(partes)
 
 
-def contar(s: Session, igreja_id: int | None, classificacao: str, sexo: str) -> str:
+def _filtros(s: Session, igreja_id: int | None, classificacao: str, sexo: str) -> dict:
+    return {"igreja": _nome_igreja(s, igreja_id) if igreja_id else None, "classificacao": classificacao,
+            "sexo": sexo, "descricao": _descr(s, igreja_id, classificacao, sexo)}
+
+
+def dados_contar(s: Session, igreja_id: int | None, classificacao: str, sexo: str) -> dict:
     pessoas = list(s.scalars(_filtrar(s, igreja_id, classificacao, sexo)))
-    texto = f"*{len(pessoas)}* {_descr(s, igreja_id, classificacao, sexo)}."
+    por = []
     if not classificacao and pessoas:
-        por = Counter(p.classificacao.split(". ", 1)[-1] or "sem classificação" for p in pessoas)
-        texto += "\n" + "\n".join(f"• {k}: {v}" for k, v in sorted(por.items(), key=lambda kv: -kv[1]))
-    return texto
+        cont = Counter(p.classificacao.split(". ", 1)[-1] or "sem classificação" for p in pessoas)
+        por = [{"classificacao": k, "total": v} for k, v in sorted(cont.items(), key=lambda kv: -kv[1])]
+    return {**_filtros(s, igreja_id, classificacao, sexo), "total": len(pessoas), "por_classificacao": por}
+
+
+def contar(s: Session, igreja_id: int | None, classificacao: str, sexo: str) -> str:
+    return membros_whatsapp.contar(dados_contar(s, igreja_id, classificacao, sexo))
+
+
+def dados_listar(s: Session, igreja_id: int | None, classificacao: str, sexo: str) -> dict:
+    pessoas = s.scalars(_filtrar(s, igreja_id, classificacao, sexo).order_by(Membro.igreja_id, Membro.nome))
+    return {**_filtros(s, igreja_id, classificacao, sexo), "por_igreja": not igreja_id,
+            "pessoas": [{"id": m.id, "nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id)} for m in pessoas]}
 
 
 def listar(s: Session, igreja_id: int | None, classificacao: str, sexo: str) -> str:
-    pessoas = list(s.scalars(_filtrar(s, igreja_id, classificacao, sexo).order_by(Membro.igreja_id, Membro.nome)))
-    if not pessoas:
-        return f"Ninguém: 0 {_descr(s, igreja_id, classificacao, sexo)}."
-    linhas = [f"*{len(pessoas)} {_descr(s, igreja_id, classificacao, sexo)}*"]
-    for m in pessoas[:MAX_LISTA]:
-        igreja = "" if igreja_id else f" ({_nome_igreja(s, m.igreja_id)})"
-        linhas.append(f"• {m.nome}{igreja}")
-    if len(pessoas) > MAX_LISTA:
-        linhas.append(f"… e mais {len(pessoas) - MAX_LISTA}. Filtra por igreja pra ver todos.")
-    return "\n".join(linhas)
+    return membros_whatsapp.listar(dados_listar(s, igreja_id, classificacao, sexo))
+
+
+def dados_aniversarios_mes(s: Session, mes: int, ano: int, igreja_id: int | None) -> dict:
+    d = {"mes": mes, "ano": ano, "igreja": _nome_igreja(s, igreja_id) if igreja_id else None, "aniversariantes": []}
+    for dia in (date(ano, mes, n) for n in range(1, 32) if _valida(ano, mes, n)):
+        for m in aniversariantes(s, dia):
+            if igreja_id and m.igreja_id != igreja_id:
+                continue
+            d["aniversariantes"].append({"data": dia.isoformat(), "id": m.id, "nome": m.nome,
+                                         "idade": _idade(m, dia), "igreja": _nome_igreja(s, m.igreja_id)})
+    return d
 
 
 def aniversarios_do_mes(s: Session, mes: int, ano: int, igreja_id: int | None) -> str:
-    dias = [date(ano, mes, d) for d in range(1, 32) if _valida(ano, mes, d)]
-    linhas = []
-    for d in dias:
-        for m in aniversariantes(s, d):
-            if igreja_id and m.igreja_id != igreja_id:
-                continue
-            igreja = "" if igreja_id else f", {_nome_igreja(s, m.igreja_id)}"
-            linhas.append(f"• {d:%d/%m} — {m.nome} (faz {_idade(m, d)}{igreja})")
-    onde = f" em {_nome_igreja(s, igreja_id)}" if igreja_id else ""
-    if not linhas:
-        return f"Ninguém faz aniversário em {MESES[mes - 1]}{onde}."
-    return f"🎂 *Aniversariantes de {MESES[mes - 1]}{onde}* ({len(linhas)})\n" + "\n".join(linhas)
+    return membros_whatsapp.aniversarios_do_mes(dados_aniversarios_mes(s, mes, ano, igreja_id))
 
 
 def _valida(ano: int, mes: int, dia: int) -> bool:
