@@ -2,9 +2,9 @@
 from datetime import date, datetime, timedelta
 
 from assessor import confirmacoes
-from assessor.agenda import pausas, servico
+from assessor.agenda import agenda_whatsapp, pausas, servico
 from assessor.agenda.rotina_padrao import CALENDARIOS, DIAS
-from assessor.agentes.base import FUSO, Contexto, Resultado, calendario_referencia, com_historico, tratamento
+from assessor.agentes.base import FUSO, Contexto, Resultado, calendario_referencia, com_historico
 from assessor.ia.provedor import ProvedorIA
 
 # Calendários onde o usuário pode criar pelo WhatsApp. ANP só recebe eventos do PDF oficial;
@@ -83,29 +83,31 @@ def _com_pausas(ctx: Contexto, eventos, inicio: date, fim: date):
     return pausas.adaptar(ctx.s, eventos, inicio, fim)
 
 
-def consultar(ctx: Contexto, inicio: date, fim: date, titulo: str = "", categoria: str | None = None) -> str:
+def dados_consulta(ctx: Contexto, inicio: date, fim: date, titulo: str = "", categoria: str | None = None) -> dict:
+    """A agenda de um período (ou de uma categoria), já adaptada às pausas e ao itinerário. Só dados."""
     fim = min(max(fim, inicio), inicio + timedelta(MAX_DIAS_CONSULTA - 1))
     categoria = categoria if categoria in servico.CATEGORIAS else None
     eventos = servico.eventos_periodo(ctx.agenda, _inicio_dia(inicio), _inicio_dia(fim + timedelta(1)), categoria)
     eventos, avisos = _com_pausas(ctx, eventos, inicio, fim)
-    if categoria:
-        titulo = titulo or f"*{NOMES_CATEGORIA[categoria]}*"
-        if not eventos and not avisos:
-            return f"{titulo}\n\nNada nesse período."
-        # numa categoria só, os dias vazios não interessam
-        blocos = [b for b in servico.formatar(eventos, inicio, fim, avisos).split("\n\n") if "nada marcado" not in b]
-        return f"{titulo}\n\n" + "\n\n".join(blocos)
-    corpo = servico.formatar(eventos, inicio, fim, avisos)
-    return f"{titulo}\n\n{corpo}" if titulo else corpo
+    return {"titulo": titulo, "categoria": categoria,
+            "nome_categoria": NOMES_CATEGORIA[categoria] if categoria else None,
+            "vazio": not eventos and not avisos, "agenda": servico.dados_por_dia(eventos, inicio, fim, avisos)}
 
 
-def texto_resumo_dia(ctx: Contexto) -> str:
+def consultar(ctx: Contexto, inicio: date, fim: date, titulo: str = "", categoria: str | None = None) -> str:
+    return agenda_whatsapp.consulta(dados_consulta(ctx, inicio, fim, titulo, categoria))
+
+
+def dados_resumo_dia(ctx: Contexto) -> dict:
     hoje = ctx.agora.date()
     eventos = servico.eventos_periodo(ctx.agenda, _inicio_dia(hoje), _inicio_dia(hoje + timedelta(1)))
     eventos, avisos = _com_pausas(ctx, eventos, hoje, hoje)
-    if not eventos and not avisos:
-        return f"Bom dia, {tratamento()}! ☀️ Hoje ({servico.nome_dia(hoje).lower()}) a agenda está livre."
-    return f"Bom dia, {tratamento()}! ☀️ Sua agenda de hoje:\n\n{servico.formatar(eventos, hoje, hoje, avisos)}"
+    return {"hoje": hoje.isoformat(), "livre": not eventos and not avisos,
+            "agenda": servico.dados_por_dia(eventos, hoje, hoje, avisos)}
+
+
+def texto_resumo_dia(ctx: Contexto) -> str:
+    return agenda_whatsapp.resumo_dia(dados_resumo_dia(ctx))
 
 
 def tratar(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:

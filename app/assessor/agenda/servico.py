@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assessor.agenda import agenda_whatsapp
 from assessor.agenda.rotina_padrao import CALENDARIOS, DIAS, NOMES_ANTIGOS, itens_padrao
 from assessor.comum import normalizar
 from assessor.google.calendar import AgendaAPI
@@ -156,34 +157,31 @@ def nome_dia(d: date) -> str:
     return f"{DIAS[d.weekday()].capitalize()}, {d:%d/%m}"
 
 
-def formatar(eventos: list[Evento], inicio: date, fim: date, avisos: dict[date, str] | None = None) -> str:
-    """Agenda por dia. `avisos`: dias com a rotina pausada (férias, viagem…) → motivo."""
-    linhas = []
+def _evento_dados(e: Evento) -> dict:
+    return {"titulo": e.titulo, "inicio": e.inicio.isoformat(), "fim": e.fim.isoformat(),
+            "dia_inteiro": e.dia_inteiro, "calendario": e.calendario, "ocupado": e.ocupado}
+
+
+def dados_por_dia(eventos: list[Evento], inicio: date, fim: date, avisos: dict[date, str] | None = None) -> dict:
+    """Agenda por dia, só dados: eventos de cada dia, rotina pausada (férias, viagem…) e conflitos de horário."""
     avisos = avisos or {}
+    dias = []
     d = inicio
     while d <= fim:
         do_dia = [e for e in eventos if e.inicio.date() <= d < (e.fim.date() if e.dia_inteiro else d + timedelta(1))
                   and (e.dia_inteiro or e.inicio.date() == d)]
-        linhas.append(f"*{nome_dia(d)}*")
-        if d in avisos:
-            linhas.append(f"🏖️ Rotina pausada: {avisos[d]}")
-        if not do_dia and d not in avisos:
-            linhas.append("• nada marcado")
-        for e in do_dia:
-            quando = "Dia todo" if e.dia_inteiro else f"{_hora(e.inicio)}–{_hora(e.fim)}"
-            linhas.append(f"• {quando} {e.titulo}")
-        linhas.append("")
+        dias.append({"data": d.isoformat(), "pausa": avisos.get(d), "eventos": [_evento_dados(e) for e in do_dia]})
         d += timedelta(1)
-
     pares = [(a, b) for a, b in conflitos(eventos) if inicio <= a.inicio.date() <= fim]
-    if pares:
-        linhas.append("⚠️ *Conflitos*")
-        for a, b in pares:
-            sobre_ini, sobre_fim = max(a.inicio, b.inicio), min(a.fim, b.fim)
-            linhas.append(f"• {DIAS[a.inicio.weekday()][:3]} {_hora(sobre_ini)}–{_hora(sobre_fim)}: "
-                          f"{a.titulo} × {b.titulo}")
-        linhas.append("Não mudo nada sem você pedir.")
-    return "\n".join(linhas).strip()
+    return {"inicio": inicio.isoformat(), "fim": fim.isoformat(), "dias": dias,
+            "conflitos": [{"a": a.titulo, "b": b.titulo, "dia_semana": a.inicio.weekday(),
+                           "inicio": max(a.inicio, b.inicio).isoformat(), "fim": min(a.fim, b.fim).isoformat()}
+                          for a, b in pares]}
+
+
+def formatar(eventos: list[Evento], inicio: date, fim: date, avisos: dict[date, str] | None = None) -> str:
+    """Agenda por dia no texto do grupo. `avisos`: dias com a rotina pausada (férias, viagem…) → motivo."""
+    return agenda_whatsapp.dias(dados_por_dia(eventos, inicio, fim, avisos))
 
 
 def garantir_calendarios(s: Session, api: AgendaAPI) -> dict[str, str]:

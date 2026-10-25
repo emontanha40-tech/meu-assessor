@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from cryptography.fernet import Fernet
@@ -268,3 +268,22 @@ def test_tratamento_usa_nome_do_pastor(monkeypatch):
     monkeypatch.delenv("PASTOR_NOME")
     assert tratamento() == "pastor"
     get_settings.cache_clear()
+
+
+def test_dados_da_agenda_por_dia_para_o_aplicativo():
+    import json
+    a = servico.Evento("Visitas", datetime(2026, 10, 27, 18, tzinfo=FUSO), datetime(2026, 10, 27, 20, tzinfo=FUSO),
+                       False, "Visitas")
+    b = servico.Evento("Mentoria", datetime(2026, 10, 27, 19, 30, tzinfo=FUSO),
+                       datetime(2026, 10, 27, 20, 30, tzinfo=FUSO), False, "Reuniões")
+    folga = servico.Evento("Folga", datetime(2026, 10, 28, tzinfo=FUSO), datetime(2026, 10, 29, tzinfo=FUSO), True, "P")
+    d = servico.dados_por_dia([a, b, folga], date(2026, 10, 27), date(2026, 10, 29), {date(2026, 10, 29): "viagem"})
+    json.dumps(d)  # o aplicativo recebe exatamente isto
+    assert [len(x["eventos"]) for x in d["dias"]] == [2, 1, 0] and d["dias"][2]["pausa"] == "viagem"
+    assert d["dias"][1]["eventos"][0] == {"titulo": "Folga", "inicio": "2026-10-28T00:00:00-03:00",
+                                          "fim": "2026-10-29T00:00:00-03:00", "dia_inteiro": True,
+                                          "calendario": "P", "ocupado": True}
+    assert d["conflitos"] == [{"a": "Visitas", "b": "Mentoria", "dia_semana": 1,
+                               "inicio": "2026-10-27T19:30:00-03:00", "fim": "2026-10-27T20:00:00-03:00"}]
+    assert "• nada marcado" not in servico.formatar([a, b, folga], date(2026, 10, 27), date(2026, 10, 29),
+                                                    {date(2026, 10, 29): "viagem"})  # dia pausado não é "vazio"
