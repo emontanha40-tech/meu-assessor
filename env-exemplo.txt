@@ -28,3 +28,6 @@ RESUMO_DIARIO_HORA=06:30
 
 # Chave da OpenAI (https://platform.openai.com/api-keys) - IA e transcricao de audio
 OPENAI_API_KEY=
+
+# Opcional: cotação do dólar para o "custo da IA" aparecer também em reais (ex.: 5.40). Vazio = só em dólar.
+DOLAR_BRL=

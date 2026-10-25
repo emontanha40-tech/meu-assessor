@@ -20,6 +20,7 @@ from assessor.google import oauth
 from assessor.agentes import registro
 from assessor.google.calendar import AgendaAPI, GoogleCalendar
 from assessor.google.sheets import GoogleSheets, PlanilhaAPI
+from assessor.ia import custos
 from assessor.ia.provedor import OpenAIProvedor, ProvedorIA
 from assessor.microsoft import oauth as ms_oauth
 from assessor.models import Preferencia
@@ -38,7 +39,8 @@ def obter_ia() -> ProvedorIA | None:
     cfg = get_settings()
     if not cfg.openai_api_key:
         return None
-    return OpenAIProvedor(cfg.openai_api_key, cfg.openai_model, cfg.openai_model_documentos)
+    return OpenAIProvedor(cfg.openai_api_key, cfg.openai_model, cfg.openai_model_documentos,
+                          ao_usar=lambda **uso: custos.registrar(SessionLocal, **uso))
 
 
 def obter_sessao_factory():

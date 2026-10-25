@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     # Leitura de documentos oficiais (texto + imagem da página): modelo mais preciso
     openai_model_documentos: str = "gpt-4o"
+    # Cotação do dólar escolhida pelo pastor para mostrar o custo da IA em reais (0 = só em dólar)
+    dolar_brl: float = 0.0
 
     # Arquivos recebidos (fora do Git)
     dados_dir: str = "/app/dados"

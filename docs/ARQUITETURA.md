@@ -35,7 +35,9 @@ para automações futuras, mas o assessor não depende dele hoje. As portas aten
    - o Coordenador classifica a intenção e passa ao agente;
    - a resposta é enviada, e o ID dela é gravado. Assim, o eco no webhook nunca vira um loop;
    - cada execução gera um registro em `execucao_agente`, com o erro, se houver.
-4. Respostas com dado individual restrito começam com 🔒 (`comum.MARCA_RESTRITA`). Elas não entram no histórico
+4. Cada chamada à IA registra só números (modelo, tokens, segundos de áudio e custo estimado) em `uso_ia`
+   (`ia/custos.py`); o pastor vê com "custo da IA". O conteúdo nunca é guardado ali.
+5. Respostas com dado individual restrito começam com 🔒 (`comum.MARCA_RESTRITA`). Elas não entram no histórico
    enviado à IA (viram "[dado restrito]") nem no `execucao_agente.saida`.
 
 ## Camadas: dados × texto (preparo do aplicativo)

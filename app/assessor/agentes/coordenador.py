@@ -10,6 +10,8 @@ from assessor import automacoes, automacoes_whatsapp, confirmacoes
 from assessor.agenda import pausas
 from assessor.agentes import acompanhamento, agenda, comandos, institucional, membros, registro, resumo
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
+from assessor.config import get_settings
+from assessor.ia import custos, custos_whatsapp
 from assessor.ia.provedor import ProvedorIA
 from assessor.indicadores import leituras
 from assessor.pastoral import aniversarios
@@ -126,7 +128,8 @@ AJUDA = (
     "• *revisar* — eventos dos PDFs que precisam da sua conferência\n\n"
     "• *status* — ver se está tudo funcionando\n"
     "• *automações* — o que roda sozinho, a última execução e as falhas "
-    "(*pausar automação resumo* / *retomar automação resumo* / *reexecutar resumo*)\n\n"
+    "(*pausar automação resumo* / *retomar automação resumo* / *reexecutar resumo*)\n"
+    "• *custo da IA* — quanto a IA gastou hoje e no mês\n\n"
     "🗣️ Pode falar do seu jeito, por texto ou áudio — os comandos acima são só exemplos.\n"
     "Quer me ensinar? \"*aprenda:* quando eu disser manda bala, é pra enviar todas\". "
     "Pra ver: \"o que você aprendeu?\""
@@ -173,6 +176,8 @@ ATALHOS = {
     "estudos": {"meus estudos", "estudos bíblicos", "estudos biblicos", "meus estudos bíblicos", "estudos"},
     "visitas_mes": {"visitas do mês", "visitas do mes", "minhas visitas"},
     "relatorio_mes": {"relatório do mês", "relatorio do mes", "relatório", "relatorio", "indicadores"},
+    "custo_ia": {"custo da ia", "custos da ia", "gasto com a ia", "gastos com a ia", "quanto gastei com a ia",
+                 "custo da openai", "gasto da ia", "custo do assessor"},
     "automacoes": {"automações", "automacoes", "automação", "automacao", "minhas automações",
                    "minhas automacoes", "rotinas automáticas", "rotinas automaticas"},
     "indicadores_oficiais": {"7mount", "7 mount", "pontos", "meus pontos", "pontos do 7mount", "boletim", "boletins",
@@ -180,7 +185,7 @@ ATALHOS = {
 }
 PRECISA_BANCO = {"revisar_anp", "agenda_anp", "calendario_eventos", "meu_itinerario", "aniversariantes",
                  "aniversariantes_semana", "pausar_rotina", "pausas_rotina", "estudos", "visitas_mes", "relatorio_mes",
-                 "indicadores_oficiais", "automacoes"}
+                 "indicadores_oficiais", "automacoes", "custo_ia"}
 
 
 def _atalho(nome: str, ctx: Contexto) -> Resultado:
@@ -217,6 +222,9 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
         return Resultado("acompanhamento", texto, "acompanhamento")
     if nome == "indicadores_oficiais":
         return Resultado("indicadores", leituras.consultar(ctx.s), "indicadores")
+    if nome == "custo_ia":
+        return Resultado("custo_ia", custos_whatsapp.painel(custos.dados_custos(ctx.s, ctx.agora,
+                                                                               get_settings().dolar_brl)))
     if nome == "automacoes":
         return Resultado("automacoes", automacoes_whatsapp.painel(automacoes.dados_painel(ctx.s, ctx.agora)))
     if nome == "pausar_rotina":

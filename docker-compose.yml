@@ -98,6 +98,7 @@ services:
       WEBHOOK_TOKEN: ${WEBHOOK_TOKEN}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      DOLAR_BRL: ${DOLAR_BRL:-0}  # opcional: mostra o custo da IA também em reais
       SECRET_KEY: ${SECRET_KEY}
       RESUMO_DIARIO_HORA: ${RESUMO_DIARIO_HORA:-06:30}
       PASTOR_NOME: ${PASTOR_NOME:-}

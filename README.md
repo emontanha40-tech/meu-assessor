@@ -47,13 +47,14 @@ Copie `env-exemplo.txt` para `.env` e preencha. Variáveis principais:
 - `OPENAI_API_KEY`: liga a IA e a transcrição de áudio.
 - `PASTOR_NOME`: nome do pastor atendido (ex.: `Eduardo`), usado nas saudações e no resumo diário.
 - `GOOGLE_PLANILHA_ID`: planilha que recebe uma linha por ganho/gasto anotado.
+- `DOLAR_BRL` (opcional): cotação para o custo da IA aparecer também em reais.
 - `RESUMO_DIARIO_HORA`: hora do resumo e da lista de aniversariantes (padrão 06:30; se o PC estiver dormindo, sai ao acordar, até 14h).
 
 Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 
 ## No WhatsApp (grupo Meu Assessor)
 
-- `status`: situação do sistema
+- `status`: situação do sistema · `automações`: o que roda sozinho · `custo da IA`: gasto do dia e do mês
 - `ajuda`: comandos disponíveis
 - `conectar agenda`: link para ligar a Google Agenda (abra no PC do assessor)
 - `resumo`: agenda de hoje · `rotina`: ver ou colocar a rotina semanal na agenda

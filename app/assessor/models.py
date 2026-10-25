@@ -232,6 +232,21 @@ class ExecucaoAutomacao(Base):
     erro: Mapped[str] = mapped_column(Text, default="")
 
 
+class UsoIA(Base):
+    """Cada chamada à IA externa: só números (modelo, tokens, segundos de áudio, custo). Nunca o conteúdo."""
+
+    __tablename__ = "uso_ia"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    quando: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    modelo: Mapped[str] = mapped_column(String(40))
+    operacao: Mapped[str] = mapped_column(String(20))  # texto | imagem | audio
+    tokens_entrada: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_saida: Mapped[int] = mapped_column(Integer, default=0)
+    segundos_audio: Mapped[float] = mapped_column(Float, default=0)
+    custo_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6), nullable=True)  # None = modelo sem preço
+
+
 class CredencialMicrosoft(Base):
     """Tokens OAuth da conta Microsoft 365 da igreja (só leitura de e-mail) — sempre cifrados."""
 

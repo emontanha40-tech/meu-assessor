@@ -1,6 +1,11 @@
-"""Provedores de IA. Trocar de provedor = nova classe com a mesma interface."""
+"""Provedores de IA. Trocar de provedor = nova classe com a mesma interface.
+
+Depois de cada chamada, `ao_usar` recebe só números (modelo, operação, tokens, segundos de áudio) para o
+registro de custo (ia/custos.py). O conteúdo das mensagens nunca é repassado.
+"""
 import base64
 import json
+from collections.abc import Callable
 from typing import Protocol
 
 import httpx
@@ -17,10 +22,19 @@ class ProvedorIA(Protocol):
 class OpenAIProvedor:
     URL = "https://api.openai.com/v1"
 
-    def __init__(self, api_key: str, modelo: str, modelo_documentos: str = "gpt-4o"):
+    def __init__(self, api_key: str, modelo: str, modelo_documentos: str = "gpt-4o",
+                 ao_usar: Callable[..., None] | None = None):
         self.modelo = modelo
         self.modelo_documentos = modelo_documentos
         self._headers = {"Authorization": f"Bearer {api_key}"}
+        self._ao_usar = ao_usar
+
+    def _uso(self, resposta: dict, operacao: str, modelo: str) -> None:
+        if self._ao_usar is None:
+            return
+        u = resposta.get("usage") or {}
+        self._ao_usar(modelo=resposta.get("model") or modelo, operacao=operacao,
+                      tokens_entrada=int(u.get("prompt_tokens") or 0), tokens_saida=int(u.get("completion_tokens") or 0))
 
     def json_chat_imagens(self, sistema: str, texto: str, imagens_jpeg: list[bytes]) -> dict:
         conteudo = [{"type": "text", "text": texto}] + [
@@ -35,6 +49,7 @@ class OpenAIProvedor:
             "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": conteudo}],
         })
         r.raise_for_status()
+        self._uso(r.json(), "imagem", self.modelo_documentos)
         escolha = r.json()["choices"][0]
         conteudo_resposta = escolha["message"].get("content")
         if not conteudo_resposta:  # recusa ou filtro: a página fica de fora, as outras seguem
@@ -52,11 +67,15 @@ class OpenAIProvedor:
             "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": usuario}],
         })
         r.raise_for_status()
+        self._uso(r.json(), "texto", self.modelo)
         return json.loads(r.json()["choices"][0]["message"]["content"])
 
     def transcrever(self, audio: bytes, nome: str = "audio.ogg") -> str:
         r = httpx.post(f"{self.URL}/audio/transcriptions", headers=self._headers, timeout=120,
                        files={"file": (nome, audio, "audio/ogg")},
-                       data={"model": "whisper-1", "language": "pt"})
+                       data={"model": "whisper-1", "language": "pt", "response_format": "verbose_json"})
         r.raise_for_status()
-        return r.json().get("text", "").strip()
+        corpo = r.json()  # verbose_json traz a duração do áudio, que é o que a transcrição custa
+        if self._ao_usar is not None:
+            self._ao_usar(modelo="whisper-1", operacao="audio", segundos_audio=float(corpo.get("duration") or 0))
+        return corpo.get("text", "").strip()
