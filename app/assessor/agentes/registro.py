@@ -2,6 +2,7 @@
 
 O banco é a fonte da verdade. A planilha "Meu Assessor" recebe uma linha por registro;
 se o envio falhar, o registro fica pendente e vai junto no próximo envio que der certo.
+As consultas têm a parte de dados (dados_*, para o aplicativo) e o texto em registro_whatsapp.py.
 """
 from calendar import monthrange
 from datetime import date, timedelta
@@ -10,16 +11,15 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assessor.agentes import registro_whatsapp
 from assessor.agentes.base import Contexto, Resultado
-from assessor.comum import MESES
+from assessor.agentes.registro_whatsapp import ROTULO, brl
 from assessor.config import get_settings
 from assessor.google.sheets import PlanilhaAPI
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import Registro
 
 TIPOS = ("ganho", "gasto", "ideia", "tarefa", "outro")
-ROTULO = {"ganho": ("💵", "Ganho"), "gasto": ("💸", "Gasto"), "ideia": ("💡", "Ideia"),
-          "tarefa": ("📝", "Tarefa"), "outro": ("🗒️", "Anotação")}
 CATEGORIAS_GASTO = ("moradia", "alimentação", "combustível", "transporte", "saúde", "educação", "dízimo e ofertas",
                     "lazer", "vestuário", "família", "dívidas e cartão", "outros")
 CATEGORIAS_GANHO = ("salário", "reembolso", "extra", "presente", "rendimento", "outros")
@@ -35,11 +35,6 @@ Responda SOMENTE com JSON: {{"tipo": "ganho|gasto|ideia|tarefa|outro", "descrica
 - categoria de ganho: uma de {", ".join(CATEGORIAS_GANHO)}.
 - ideia/tarefa/outro: categoria vazia.
 - descricao: curta, sem repetir o valor (ex.: "gasolina", "salário de outubro", "conta de luz")."""
-
-
-def brl(v: Decimal | float) -> str:
-    s = f"{Decimal(v):,.2f}"
-    return "R$ " + s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _valor(v) -> Decimal:
@@ -128,50 +123,46 @@ def _registros(s: Session, inicio: date, fim: date) -> list[Registro]:
                           .order_by(Registro.data, Registro.id)))
 
 
-def resumo_de_ontem(s: Session, hoje: date) -> str:
-    """Bloco do resumo da manhã: o dia de ontem e o mês de ontem até ali (no dia 1º, o mês anterior fechado)."""
-    ontem = hoje - timedelta(1)
-    linhas = []
-
-    do_dia = _registros(s, ontem, ontem)
-    if do_dia:
-        ganhos, gastos = _soma(do_dia, "ganho"), _soma(do_dia, "gasto")
-        linhas.append(f"📊 *Ontem ({ontem:%d/%m})*: entrou {brl(ganhos)} · saiu {brl(gastos)}")
-        linhas += [f"• {ROTULO[r.tipo][0]} {r.descricao} — {brl(r.valor)}" for r in do_dia
-                   if r.tipo in ("ganho", "gasto") and r.valor > 0]
-        for tipo, cab in (("ideia", "💡 Ideias"), ("tarefa", "📝 Tarefas")):
-            if itens := [r for r in do_dia if r.tipo == tipo]:
-                linhas.append(f"{cab}:")
-                linhas += [f"• {r.descricao}" for r in itens]
-
-    if mes := _bloco_mes(s, ontem):
-        linhas.append("\n" + mes)
-    return "\n".join(linhas).strip()
+def _dados_dia(s: Session, dia: date) -> dict | None:
+    regs = _registros(s, dia, dia)
+    if not regs:
+        return None
+    return {"data": dia.isoformat(), "ganhos": str(_soma(regs, "ganho")), "gastos": str(_soma(regs, "gasto")),
+            "lancamentos": [{"tipo": r.tipo, "descricao": r.descricao, "valor": str(r.valor), "categoria": r.categoria}
+                            for r in regs if r.tipo in ("ganho", "gasto") and r.valor > 0],
+            "ideias": [r.descricao for r in regs if r.tipo == "ideia"],
+            "tarefas": [r.descricao for r in regs if r.tipo == "tarefa"]}
 
 
-def _bloco_mes(s: Session, ate: date, maiores: int = 3) -> str:
-    """Ganhos, gastos e saldo do mês de `ate`, do dia 1º até `ate`, com as categorias que mais pesaram."""
+def dados_mes(s: Session, ate: date, maiores: int = 3) -> dict | None:
+    """Ganhos, gastos e saldo do mês de `ate`, do dia 1º até `ate`, com as categorias que mais pesaram.
+    Valores como texto exato (ex.: "1234.56"), sem arredondar centavos."""
     do_mes = [r for r in _registros(s, ate.replace(day=1), ate) if r.tipo in ("ganho", "gasto")]
     if not do_mes:
-        return ""
+        return None
     ganhos, gastos = _soma(do_mes, "ganho"), _soma(do_mes, "gasto")
-    fechado = ate.day == monthrange(ate.year, ate.month)[1]
-    titulo = f"{MESES[ate.month - 1].capitalize()} " + ("(fechado)" if fechado else f"até {ate:%d/%m}")
-    linhas = [f"📅 *{titulo}*: ganhos {brl(ganhos)} · gastos {brl(gastos)} · saldo *{brl(ganhos - gastos)}*"]
     por_cat: dict[str, Decimal] = {}
     for r in do_mes:
         if r.tipo == "gasto":
             por_cat[r.categoria or "outros"] = por_cat.get(r.categoria or "outros", Decimal(0)) + r.valor
-    if por_cat:
-        top = sorted(por_cat.items(), key=lambda kv: kv[1], reverse=True)[:maiores]
-        linhas.append("Onde mais saiu: " + ", ".join(f"{c} {brl(v)}" for c, v in top))
-    return "\n".join(linhas)
+    return {"ate": ate.isoformat(), "fechado": ate.day == monthrange(ate.year, ate.month)[1],
+            "ganhos": str(ganhos), "gastos": str(gastos), "saldo": str(ganhos - gastos),
+            "maiores_gastos": [{"categoria": c, "valor": str(v)}
+                               for c, v in sorted(por_cat.items(), key=lambda kv: kv[1], reverse=True)[:maiores]]}
+
+
+def dados_ontem(s: Session, hoje: date) -> dict:
+    """O dia de ontem e o mês de ontem até ali (no dia 1º, o mês anterior fechado)."""
+    ontem = hoje - timedelta(1)
+    return {"ontem": ontem.isoformat(), "dia": _dados_dia(s, ontem), "mes": dados_mes(s, ontem)}
+
+
+def resumo_de_ontem(s: Session, hoje: date) -> str:
+    """Bloco do resumo da manhã (texto em registro_whatsapp.py)."""
+    return registro_whatsapp.ontem(dados_ontem(s, hoje))
 
 
 def situacao_do_mes(ctx: Contexto) -> Resultado:
     """Resposta para perguntas como "quanto gastei esse mês?" — com os registros até agora, hoje incluído."""
-    bloco = _bloco_mes(ctx.s, ctx.agora.date(), maiores=5)
-    if not bloco:
-        return Resultado("financas", "Ainda não tenho nenhum ganho ou gasto anotado este mês. "
-                                     "Manda tipo \"gastei 30 de gasolina\" que eu começo a somar.", "registro")
-    return Resultado("financas", bloco, "registro")
+    return Resultado("financas", registro_whatsapp.situacao_do_mes(dados_mes(ctx.s, ctx.agora.date(), maiores=5)),
+                     "registro")

@@ -173,3 +173,26 @@ def test_visitas_e_estudos(s, monkeypatch):
         assert r["visitas"]["por_tipo"] == [{"tipo": "enfermo", "total": 1}] and r["estudos"]["comecaram"] == 1
     finally:
         get_settings.cache_clear()
+
+
+def test_financas_do_dia_e_do_mes(s):
+    from datetime import date, time
+    from decimal import Decimal
+
+    from assessor.agentes import registro, registro_whatsapp
+    from assessor.models import Registro
+    for dia, tipo, desc, valor, cat in [(25, "ganho", "salário", "5000.00", "salário"),
+                                        (25, "gasto", "gasolina", "150.35", "combustível"),
+                                        (25, "ideia", "série sobre família", "0", ""),
+                                        (10, "gasto", "luz", "180.10", "moradia")]:
+        s.add(Registro(data=date(2026, 10, dia), hora=time(9), tipo=tipo, descricao=desc, valor=Decimal(valor),
+                       categoria=cat, origem="texto", transcricao_original=desc))
+    s.commit()
+    d = registro.dados_ontem(s, date(2026, 10, 26))
+    assert sem_formatacao(d)
+    assert (d["dia"]["ganhos"], d["dia"]["gastos"]) == ("5000.00", "150.35")  # texto exato, sem perder centavos
+    assert d["dia"]["ideias"] == ["série sobre família"] and len(d["dia"]["lancamentos"]) == 2
+    assert d["mes"]["saldo"] == "4669.55" and d["mes"]["maiores_gastos"][0] == {"categoria": "moradia",
+                                                                                "valor": "180.10"}
+    assert "saldo *R$ 4.669,55*" in registro_whatsapp.ontem(d)
+    assert registro.dados_mes(s, date(2026, 9, 30)) is None  # mês sem lançamentos
