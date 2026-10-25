@@ -212,3 +212,31 @@ def test_situacao_das_leituras_e_status(s):
     assert lembrete.dados_leituras(s, date(2026, 10, 25))["boletins"][0]["ultimo_aviso"] == "2026-10-09"
     st = dados_status(s, None, False)
     assert sem_formatacao(st) and st["ia"] is False and st["mensagens_recebidas"] == 0
+
+
+def test_status_mostra_automacoes_custo_e_ultima_copia(s, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from assessor import automacoes, status_whatsapp
+    from assessor.agentes.base import FUSO
+    from assessor.config import get_settings
+    from assessor.ia import custos
+    from assessor.processamento import dados_status
+    agora = datetime(2026, 10, 25, 15, 0, tzinfo=FUSO)
+    (tmp_path / "backups").mkdir()
+    for nome in ("assessor-2026-10-24.sql.gz", "assessor-2026-10-25.sql.gz", "assessor-antes-etapa4.sql"):
+        (tmp_path / "backups" / nome).write_bytes(b"x" * 2000)
+    get_settings.cache_clear()
+    monkeypatch.setenv("DADOS_DIR", str(tmp_path))
+    try:
+        fabrica = lambda: s  # noqa: E731 — a mesma sessão do teste
+        automacoes.pausar(s, "lembrete_indicadores")
+        custos.registrar(fabrica, "gpt-4o-mini", "texto", 1_000_000, 0, quando=agora)
+        d = dados_status(s, object(), True, agora)
+    finally:
+        get_settings.cache_clear()
+    assert d["ultima_copia"] == "2026-10-25" and d["automacoes"] == {"ativas": 4, "pausadas": 1, "falhas_hoje": 0}
+    texto = status_whatsapp.status(d)
+    assert "• Automações: 4 ativas · 1 pausadas · nenhuma falha hoje" in texto
+    assert "• Custo da IA hoje: US$ 0,1500" in texto and "• Última cópia do banco: 25/10/2026" in texto
+    assert "Etapa atual" not in texto

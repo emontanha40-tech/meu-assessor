@@ -3,19 +3,22 @@ import base64
 import logging
 import uuid
 from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from assessor import status_whatsapp
+from assessor import automacoes, status_whatsapp
 from assessor.agentes import institucional
-from assessor.agentes.base import Contexto
+from assessor.agentes.base import FUSO, Contexto
 from assessor.agentes.coordenador import coordenar
 from assessor.canais.base import Canal, MensagemRecebida
-from assessor.config import Settings
+from assessor.config import Settings, get_settings
 from assessor.google.calendar import AgendaAPI
 from assessor.google.sheets import PlanilhaAPI
+from assessor.ia import custos
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import CredencialGoogle, ExecucaoAgente, Mensagem
 from assessor.comum import MARCA_RESTRITA
@@ -53,13 +56,25 @@ def historico_recente(s: Session, antes_de_id: int, limite: int = 6) -> list[tup
     return [("Pastor" if m.direcao == "entrada" else "Assessor", texto(m)) for m in reversed(msgs) if m.texto]
 
 
-def dados_status(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> dict:
+def _ultima_copia(pasta: Path) -> str | None:
+    """Data (AAAA-MM-DD) da cópia diária mais recente do banco, pelo nome do arquivo."""
+    datas = sorted(p.name[9:19] for p in pasta.glob("assessor-20??-??-??.sql.gz") if p.stat().st_size >= 1000)
+    return datas[-1] if datas else None
+
+
+def dados_status(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False,
+                 agora: datetime | None = None) -> dict:
     """Situação do sistema, só dados (para o "status" do grupo e para o aplicativo)."""
+    agora = agora or datetime.now(FUSO)
+    painel = automacoes.dados_painel(s, agora)["automacoes"]
     return {"whatsapp": True, "ia": bool(ia), "google_agenda": agenda_ligada,
             "conta_google": (s.scalar(select(CredencialGoogle.conta_email)) or "") if agenda_ligada else "",
             "mensagens_recebidas": s.scalar(select(func.count()).select_from(Mensagem)
                                             .where(Mensagem.direcao == "entrada")),
-            "etapa": "3 — agenda da ANP (PDF) + registros"}
+            "automacoes": {"ativas": sum(a["ativa"] for a in painel), "pausadas": sum(not a["ativa"] for a in painel),
+                           "falhas_hoje": sum(a["falhas_hoje"] for a in painel)},
+            "custo_ia_hoje_usd": custos.dados_custos(s, agora)["hoje"]["custo_usd"],
+            "ultima_copia": _ultima_copia(Path(get_settings().dados_dir) / "backups")}
 
 
 def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = False) -> str:
