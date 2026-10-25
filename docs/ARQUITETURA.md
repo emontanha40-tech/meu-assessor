@@ -104,7 +104,9 @@ Meses (`MESES`, `mes_extenso`, `mes_curto`), porcentagem (`pct`), normalização
 - **Conflitos:** sobreposição de eventos com horário e "ocupados". São só reportados.
 - **Agendador** (APScheduler dentro do app): de manhã, nesta ordem, pausas da rotina, resumo diário
   (`RESUMO_DIARIO_HORA`, padrão 06:30), proposta de aniversários e lembrete dos indicadores. Se o PC estiver
-  dormindo, sai ao acordar, até 14h. Uma tarefa com erro não impede as outras.
+  dormindo, sai ao acordar, até 14h. Uma tarefa com erro não impede as outras. Tudo passa pelo **controle
+  operacional** (`automacoes.py`): registro de cada execução, até 3 tentativas por dia, aviso no grupo quando
+  desiste, pausa e reexecução. A conferência da cópia do banco é a quinta automação. Matriz em `docs/AUTOMACOES.md`.
 
 ## Agenda oficial da ANP por PDF (Etapa 3)
 

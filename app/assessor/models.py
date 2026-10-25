@@ -202,6 +202,36 @@ class LogAuditoria(Base):
     detalhe: Mapped[str] = mapped_column(String(255), default="")
 
 
+class Automacao(Base):
+    """Estado de cada automação (o que ela faz fica no catálogo de assessor/automacoes.py)."""
+
+    __tablename__ = "automacao"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(40), unique=True)  # ex.: resumo_diario
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True)
+    motivo_pausa: Mapped[str] = mapped_column(String(160), default="")
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                    onupdate=func.now())
+
+
+class ExecucaoAutomacao(Base):
+    """Cada vez que uma automação de fato rodou (as checagens que não tinham nada a fazer não são gravadas)."""
+
+    __tablename__ = "execucao_automacao"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo: Mapped[str] = mapped_column(String(40), index=True)
+    chave: Mapped[str] = mapped_column(String(10), index=True)  # dia (AAAA-MM-DD): limite de tentativas por dia
+    origem: Mapped[str] = mapped_column(String(12), default="agendador")  # agendador | manual
+    status: Mapped[str] = mapped_column(String(14), default="em_andamento")  # em_andamento | sucesso | falha
+    inicio: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fim: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    tentativa: Mapped[int] = mapped_column(Integer, default=1)
+    resultado: Mapped[str] = mapped_column(String(200), default="")
+    erro: Mapped[str] = mapped_column(Text, default="")
+
+
 class CredencialMicrosoft(Base):
     """Tokens OAuth da conta Microsoft 365 da igreja (só leitura de e-mail) — sempre cifrados."""
 

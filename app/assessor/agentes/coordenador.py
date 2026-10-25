@@ -6,7 +6,7 @@ nunca com uma simulação de funcionalidade.
 import re
 from calendar import monthrange
 
-from assessor import confirmacoes
+from assessor import automacoes, automacoes_whatsapp, confirmacoes
 from assessor.agenda import pausas
 from assessor.agentes import acompanhamento, agenda, comandos, institucional, membros, registro, resumo
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
@@ -124,7 +124,9 @@ AJUDA = (
     "• *pausar rotina* — eu acho férias e viagens e pauso a rotina nesses dias (ou \"pausa de 10 a 12/11\")\n"
     "• me manda o *PDF* (itinerário ou calendário de eventos) — eu leio, cruzo com o Google e te mostro antes\n"
     "• *revisar* — eventos dos PDFs que precisam da sua conferência\n\n"
-    "• *status* — ver se está tudo funcionando\n\n"
+    "• *status* — ver se está tudo funcionando\n"
+    "• *automações* — o que roda sozinho, a última execução e as falhas "
+    "(*pausar automação resumo* / *retomar automação resumo* / *reexecutar resumo*)\n\n"
     "🗣️ Pode falar do seu jeito, por texto ou áudio — os comandos acima são só exemplos.\n"
     "Quer me ensinar? \"*aprenda:* quando eu disser manda bala, é pra enviar todas\". "
     "Pra ver: \"o que você aprendeu?\""
@@ -136,6 +138,11 @@ RE_USAR = re.compile(r"^(usar|usa)\s+(\d+)\s*([a-d]|nenhum)$")
 RE_MUDAR = re.compile(r"^\s*(mudar|muda|trocar)\s+(\d+)\s*[:\-]\s*(.+)$", re.IGNORECASE | re.DOTALL)
 RE_VALIDAR = re.compile(r"^(validar|valida|confirmar)\s+(todos|[\d\s,e#]+)$")
 RE_IGNORAR = re.compile(r"^(ignorar|ignora|descartar)\s+([\d\s,e#]+)$")
+# controle das automações (texto já sem acento): "pausar automação resumo", "reexecutar resumo"
+RE_PAUSAR_AUTO = re.compile(r"^(?P<acao>pausar|pausa|suspender|parar|retomar|reativar|religar)\s+(a\s+)?"
+                            r"automac(ao|oes)\s+(d[aeo]s?\s+)?(?P<alvo>.+)$")
+RE_REEXECUTAR = re.compile(r"^(reexecutar|reexecuta|re-executar|rodar de novo|roda de novo|executar de novo)\s+"
+                           r"(a\s+)?(automacao\s+)?(d[aeo]s?\s+)?(?P<alvo>.+)$")
 
 MSG_CONECTAR = (
     "Pra eu acessar sua Google Agenda, abre este link *no computador onde o assessor está instalado*:\n"
@@ -166,12 +173,14 @@ ATALHOS = {
     "estudos": {"meus estudos", "estudos bíblicos", "estudos biblicos", "meus estudos bíblicos", "estudos"},
     "visitas_mes": {"visitas do mês", "visitas do mes", "minhas visitas"},
     "relatorio_mes": {"relatório do mês", "relatorio do mes", "relatório", "relatorio", "indicadores"},
+    "automacoes": {"automações", "automacoes", "automação", "automacao", "minhas automações",
+                   "minhas automacoes", "rotinas automáticas", "rotinas automaticas"},
     "indicadores_oficiais": {"7mount", "7 mount", "pontos", "meus pontos", "pontos do 7mount", "boletim", "boletins",
                              "power bi", "indicadores do power bi", "indicadores oficiais"},
 }
 PRECISA_BANCO = {"revisar_anp", "agenda_anp", "calendario_eventos", "meu_itinerario", "aniversariantes",
                  "aniversariantes_semana", "pausar_rotina", "pausas_rotina", "estudos", "visitas_mes", "relatorio_mes",
-                 "indicadores_oficiais"}
+                 "indicadores_oficiais", "automacoes"}
 
 
 def _atalho(nome: str, ctx: Contexto) -> Resultado:
@@ -208,6 +217,8 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
         return Resultado("acompanhamento", texto, "acompanhamento")
     if nome == "indicadores_oficiais":
         return Resultado("indicadores", leituras.consultar(ctx.s), "indicadores")
+    if nome == "automacoes":
+        return Resultado("automacoes", automacoes_whatsapp.painel(automacoes.dados_painel(ctx.s, ctx.agora)))
     if nome == "pausar_rotina":
         return pausas.adaptar_agora(ctx)
     if nome == "pausas_rotina":
@@ -216,6 +227,19 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
         return Resultado("aniversarios", aniversarios.propor(ctx.s, ctx.agora.date(), ctx.canal)
                          or "Ninguém faz aniversário hoje. 🙂", "pastoral")
     return Resultado("aniversarios", aniversarios.semana(ctx.s, ctx.agora.date()), "pastoral")
+
+
+def _comando_automacao(t: str, ctx: Contexto) -> Resultado | None:
+    """Pausar, retomar ou reexecutar uma automação. Sem automação reconhecida, segue o fluxo normal."""
+    if m := RE_PAUSAR_AUTO.match(t):
+        if (codigo := automacoes.identificar(m["alvo"])) is None:
+            return Resultado("automacoes", "Qual automação? As que existem estão em *automações*.")
+        if m["acao"] in ("retomar", "reativar", "religar"):
+            return Resultado("automacoes", automacoes.retomar(ctx.s, codigo))
+        return Resultado("automacoes", automacoes.pausar(ctx.s, codigo, "pedido do pastor"))
+    if (m := RE_REEXECUTAR.match(t)) and (codigo := automacoes.identificar(m["alvo"])) is not None:
+        return Resultado("automacoes", automacoes.reexecutar(codigo))
+    return None
 
 
 def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Resultado:
@@ -246,6 +270,8 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
             return institucional.validar(ctx, t)
         if RE_IGNORAR.match(t):
             return institucional.ignorar(ctx, t)
+        if (r := _comando_automacao(comandos._sem_acento(t), ctx)) is not None:
+            return r
 
     if ctx.s is not None and (resposta := confirmacoes.classificar_resposta(texto)):
         if (pend := confirmacoes.pendente(ctx.s, ctx.agora)) is not None:

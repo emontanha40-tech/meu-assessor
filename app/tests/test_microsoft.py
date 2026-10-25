@@ -53,10 +53,11 @@ def test_url_pede_so_leitura_de_email_com_pkce():
 
 def test_tokens_ficam_cifrados(fabrica):
     with fabrica() as s:
-        ms_oauth.salvar_tokens(s, {"access_token": "AT", "refresh_token": "RT", "expires_in": 3600,
-                                   "scope": "Mail.Read", "id_token": id_token("pastor@igreja.org")})
+        # token longo: um texto curto ("RT") pode aparecer por acaso dentro do texto cifrado
+        ms_oauth.salvar_tokens(s, {"access_token": "AT", "refresh_token": "token-de-renovacao-secreto",
+                                   "expires_in": 3600, "scope": "Mail.Read", "id_token": id_token("pastor@igreja.org")})
         cred = s.scalar(select(CredencialMicrosoft))
-        assert cred.conta_email == "pastor@igreja.org" and "RT" not in cred.refresh_token_enc
+        assert cred.conta_email == "pastor@igreja.org" and "token-de-renovacao" not in cred.refresh_token_enc
         assert ms_oauth.conectado(s) and ms_oauth.access_token(s) == "AT"
 
 
