@@ -12,13 +12,12 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from assessor.comum import MESES
 from assessor.models import IndicadorValor, Preferencia
 
 REPETIR_DIAS = 2
 DIAS_MAX = 12
 
-MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
-         "novembro", "dezembro"]
 
 
 @dataclass(frozen=True)

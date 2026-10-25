@@ -13,8 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor.agentes.base import Contexto, Resultado, calendario_referencia, com_historico
-from assessor.agentes.membros import buscar_por_nome
-from assessor.anp.extracao import normalizar_titulo
+from assessor.comum import buscar_por_nome, igreja_por_nome, normalizar as normalizar_titulo
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import EstudoBiblico, Igreja, Membro, Visita
 from assessor.seguranca import cifrar, decifrar
@@ -61,10 +60,8 @@ def _data(v, padrao: date) -> date:
 
 
 def _igreja_id(s: Session, nome: str) -> int | None:
-    alvo = normalizar_titulo(nome or "")
-    if not alvo:
-        return None
-    return next((i.id for i in s.scalars(select(Igreja)) if normalizar_titulo(i.nome) == alvo), None)
+    igreja = igreja_por_nome(s, nome)
+    return igreja.id if igreja else None
 
 
 def _nome_igreja(s: Session, igreja_id: int | None) -> str:

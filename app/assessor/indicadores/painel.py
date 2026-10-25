@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor.indicadores.catalogo import BOLETINS, CATALOGO
-from assessor.indicadores.lembrete import MESES
+from assessor.comum import MESES, mes_curto as _mes, pct as _pct
 from assessor.models import (EstudoBiblico, FidelidadeMembro, Igreja, IndicadorValor, Lider, LoteImportacao, Membro,
                              PresencaES, Visita)
 
@@ -20,15 +20,6 @@ CLASSES = (("1.", "frequentes"), ("2.", "não frequentes"), ("5.", "a resgatar")
 
 def _idade(nasc: date, hoje: date) -> int:
     return hoje.year - nasc.year - ((hoje.month, hoje.day) < (nasc.month, nasc.day))
-
-
-def _mes(periodo: str) -> str:
-    ano, mes = periodo.split("-")
-    return f"{MESES[int(mes) - 1][:3]}/{ano}"
-
-
-def _pct(v: float | None) -> str:
-    return "—" if v is None else f"{v:.1f}".rstrip("0").rstrip(".").replace(".", ",") + "%"
 
 
 def periodo_oficial(s: Session, boletim: str) -> str | None:
@@ -161,7 +152,7 @@ def _bloco_fidelidade(s: Session, igreja_id: int | None) -> list[str]:
         r = _regulares(s, igreja_id, tipo)
         if r and r[1]:
             partes.append(f"{rotulo} regular {r[0]} de {r[1]} ({round(100 * r[0] / r[1])}%)")
-    return [f"💰 Fidelidade (ACMS, 12 meses): " + " · ".join(partes)] if partes else []
+    return ["💰 Fidelidade (ACMS, 12 meses): " + " · ".join(partes)] if partes else []
 
 
 def _bloco_es(s: Session, igreja_id: int | None) -> list[str]:

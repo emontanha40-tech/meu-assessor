@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assessor.agenda.rotina_padrao import CALENDARIOS, DIAS, NOMES_ANTIGOS, itens_padrao
+from assessor.comum import normalizar
 from assessor.google.calendar import AgendaAPI
 from assessor.models import Calendario, RotinaItem
 
@@ -71,8 +72,7 @@ _PALAVRAS_VAZIAS = {"de", "da", "do", "das", "dos", "e", "a", "o", "em", "no", "
 
 
 def _norm(t: str) -> str:
-    from assessor.anp.extracao import normalizar_titulo  # import tardio: evita ciclo
-    return normalizar_titulo(t)
+    return normalizar(t)
 
 
 def da_categoria(nome_calendario: str, categoria: str | None) -> bool:

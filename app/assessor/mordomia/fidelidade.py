@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor.anp.extracao import normalizar_titulo
-from assessor.indicadores.lembrete import MESES
+from assessor.comum import MESES, buscar_por_nome
 from assessor.models import FidelidadeMembro, Igreja, LoteImportacao, Membro
 
 MARCA_RESTRITA = "🔒"
@@ -148,8 +148,6 @@ def por_igreja(s: Session, igreja_id: int | None = None, tipo: str = "dizimo") -
 
 def pessoa(s: Session, nome: str, tipo: str | None = None) -> str:
     """Só a pessoa pedida. Com mais de um nome parecido, pergunta qual — sem mostrar dado de ninguém."""
-    from assessor.agentes.membros import buscar_por_nome  # import tardio: evita ciclo
-
     achados = [m for m in buscar_por_nome(s, nome) if m.e_membro]
     if not achados:
         return f"Não achei ninguém com \"{nome}\" no cadastro."

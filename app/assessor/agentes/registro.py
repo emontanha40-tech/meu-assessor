@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from assessor.agentes.base import Contexto, Resultado
+from assessor.comum import MESES
 from assessor.config import get_settings
 from assessor.google.sheets import PlanilhaAPI
 from assessor.ia.provedor import ProvedorIA
@@ -22,8 +23,6 @@ ROTULO = {"ganho": ("💵", "Ganho"), "gasto": ("💸", "Gasto"), "ideia": ("�
 CATEGORIAS_GASTO = ("moradia", "alimentação", "combustível", "transporte", "saúde", "educação", "dízimo e ofertas",
                     "lazer", "vestuário", "família", "dívidas e cartão", "outros")
 CATEGORIAS_GANHO = ("salário", "reembolso", "extra", "presente", "rendimento", "outros")
-MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
-         "novembro", "dezembro"]
 
 PROMPT = f"""Você extrai dados de uma anotação de finanças pessoais (ou ideia/tarefa) enviada no WhatsApp.
 Responda SOMENTE com JSON: {{"tipo": "ganho|gasto|ideia|tarefa|outro", "descricao": "resumo curto",

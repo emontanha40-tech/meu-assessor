@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from assessor.indicadores.catalogo import BOLETINS, CATALOGO, indicador
 from assessor.indicadores.catalogo import pontos as pontos_formula
-from assessor.indicadores.lembrete import MESES
+from assessor.comum import mes_extenso as _mes
 from assessor.models import IndicadorValor
 
 CAMPOS = ("valor", "pessoas", "crescimento", "pontos", "meta", "monte", "nivel", "variacao_mes", "variacao_12m")
@@ -58,11 +58,6 @@ def gravar(s: Session, leitura: dict) -> int:
             n += 1
     s.commit()
     return n
-
-
-def _mes(periodo: str) -> str:
-    ano, mes = periodo.split("-")
-    return f"{MESES[int(mes) - 1]}/{ano}"
 
 
 def _anterior(periodo: str) -> str:

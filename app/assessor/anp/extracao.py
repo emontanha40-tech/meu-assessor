@@ -5,11 +5,11 @@ a imagem cobre PDFs escaneados) e é instruída a não inventar: campo ausente =
 """
 import io
 import re
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, time
 
+from assessor.comum import normalizar
 from assessor.ia.provedor import ProvedorIA
 
 MAX_PAGINAS = 40
@@ -63,9 +63,7 @@ def detectar_ano(textos: list[str], nome_arquivo: str = "") -> int | None:
     return anos.most_common(1)[0][0] if anos else None
 
 
-def normalizar_titulo(t: str) -> str:
-    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]+", " ", t).strip()[:200]
+normalizar_titulo = normalizar  # nome antigo, usado pela agenda da ANP
 
 
 PROMPT = """Você extrai eventos de UMA página da agenda oficial da Associação Norte Paranaense (ANP)

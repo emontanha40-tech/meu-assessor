@@ -16,8 +16,7 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from assessor.anp.extracao import normalizar_titulo
-from assessor.indicadores.lembrete import MESES
+from assessor.comum import buscar_por_nome, mes_extenso as _mes, normalizar as normalizar_titulo, pct
 from assessor.models import FidelidadeMembro, Igreja, IndicadorValor, LoteImportacao, Membro, PresencaES
 from assessor.mordomia.fidelidade import MARCA_RESTRITA
 
@@ -105,11 +104,6 @@ def importar(s: Session, linhas: list[dict], periodo: str, igreja: str, arquivo:
 
 # ---------------- consultas ----------------
 
-def _mes(periodo: str) -> str:
-    ano, mes = periodo.split("-")
-    return f"{MESES[int(mes) - 1]}/{ano}"
-
-
 def ultimo_periodo(s: Session, igreja_id: int | None = None) -> str | None:
     q = select(func.max(PresencaES.periodo))
     if igreja_id:
@@ -127,7 +121,6 @@ def _pelo_powerbi(s: Session, igreja: str) -> str | None:
         return None
     periodo = max(v.periodo for v in vals)
     por = {v.indicador: v.valor for v in vals if v.periodo == periodo}
-    pct = lambda x: "—" if x is None else f"{x:g}%".replace(".", ",")
     return (f"📖 *Escola Sabatina — {igreja or 'distrito'}* ({_mes(periodo)}, Power BI Integrados)\n"
             f"✅ Presença: *{pct(por.get('presenca_es'))}* · Participação: *{pct(por.get('participacao_es'))}*\n"
             f"_A lista por pessoa vem do Minha ES; a conta do pastor abre só Cornélio Procópio._")
@@ -145,7 +138,6 @@ def _distrito_por_igreja(s: Session) -> str | None:
     for v in vals:
         if v.periodo == periodo:
             por.setdefault(v.igreja, {})[v.indicador] = v.valor
-    pct = lambda x: "—" if x is None else f"{x:g}%".replace(".", ",")
     dist = por.pop("", {})
     linhas = [f"📖 *Escola Sabatina — distrito por igreja* ({_mes(periodo)}, Power BI Integrados)",
               f"Distrito: presença *{pct(dist.get('presenca_es'))}* · participação "
@@ -196,8 +188,6 @@ def resumo_igreja(s: Session, igreja_id: int | None) -> str:
 
 
 def pessoa(s: Session, nome: str) -> str:
-    from assessor.agentes.membros import buscar_por_nome  # import tardio: evita ciclo
-
     periodo = ultimo_periodo(s)
     if periodo is None:
         return "Ainda não tenho dados da Escola Sabatina."

@@ -13,17 +13,15 @@ from sqlalchemy.orm import Session
 
 from assessor import auditoria
 from assessor.agentes.base import Contexto, Resultado, com_historico
+from assessor.comum import MESES, buscar_por_nome, igreja_por_nome, normalizar as normalizar_titulo
 from assessor.indicadores import leituras, painel
 from assessor.mordomia import fidelidade
 from assessor.pastoral import escola_sabatina
-from assessor.anp.extracao import normalizar_titulo
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import Igreja, Lider, Membro
 from assessor.pastoral.aniversarios import _idade, _telefone_legivel, aniversariantes
 
 MAX_LISTA = 40
-MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
-         "novembro", "dezembro"]
 
 PROMPT = """Você traduz perguntas de um pastor sobre os membros do distrito num pedido estruturado.
 Hoje é {hoje}. Use SOMENTE os valores exatos das listas abaixo (copie igual, inclusive maiúsculas).
@@ -85,11 +83,8 @@ def _listas(s: Session) -> dict[str, list[str]]:
 def _igreja_id(s: Session, nome: str) -> int | None:
     if not nome:
         return None
-    alvo = normalizar_titulo(nome)
-    for i in s.scalars(select(Igreja)):
-        if normalizar_titulo(i.nome) == alvo:
-            return i.id
-    return -1  # pediu uma igreja que não existe
+    igreja = igreja_por_nome(s, nome)
+    return igreja.id if igreja else -1  # -1: pediu uma igreja que não existe
 
 
 def _igreja_citada(texto: str, igrejas: list[str]) -> str:
@@ -174,19 +169,6 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
 
 
 # ---------------- consultas (só leitura) ----------------
-
-def buscar_por_nome(s: Session, nome: str) -> list[Membro]:
-    """Todas as palavras ditas precisam aparecer no nome (aceita começo de palavra: 'Joaq' acha 'Joaquim')."""
-    termos = [t for t in normalizar_titulo(nome).split() if len(t) >= 2 and t not in {"da", "de", "do", "dos", "das"}]
-    if not termos:
-        return []
-    achados = []
-    for m in s.scalars(select(Membro).order_by(Membro.nome)):
-        palavras = normalizar_titulo(m.nome).split()
-        if all(any(p.startswith(t) for p in palavras) for t in termos):
-            achados.append(m)
-    return achados
-
 
 def _cargos_de(s: Session, m: Membro) -> list[str]:
     linhas = s.scalars(select(Lider).where(Lider.membro_id == m.id).order_by(Lider.departamento))
