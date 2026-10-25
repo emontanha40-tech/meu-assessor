@@ -17,7 +17,7 @@ from assessor.google.calendar import AgendaAPI
 from assessor.google.sheets import PlanilhaAPI
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import CredencialGoogle, ExecucaoAgente, Mensagem
-from assessor.mordomia.fidelidade import MARCA_RESTRITA
+from assessor.comum import MARCA_RESTRITA
 
 # Session -> cliente da agenda/planilha, ou None quando o Google não está conectado
 AgendaFactory = Callable[[Session], AgendaAPI | None]

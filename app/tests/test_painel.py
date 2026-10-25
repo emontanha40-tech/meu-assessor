@@ -135,7 +135,7 @@ def test_ficha_e_distrito_trazem_fidelidade_e_es_por_igreja(s):
                                                                      "participacao_es": {"valor": 50}}}]})
     s.commit()
     r = painel.ficha_igreja(s, sert, HOJE)
-    assert "💰 Fidelidade (ACMS, 12 meses): dízimo regular 6 de 9 (67%)" in r
+    assert "💰 *Fidelidade* (ACMS, 12 meses)\n   Dízimo: 6 recorrentes · 3 pontuais · de 9 (regulares 4+: 67%)" in r
     assert "📖 Escola Sabatina (set/2026, Minha ES): 9 matriculados · 2 vieram ao menos uma vez" in r
     d = painel.visao_distrito(s, HOJE)
     assert "• Sertaneja: 9 · 89% · 509 pts · 46% · — · 66% · 67%" in d

@@ -4,6 +4,9 @@ O "Excel" do Minha ES é uma tabela HTML com: Nível/Aluno, Email, Telefone, Bat
 Discip. Ativo, Est. Bib., Am.Fé, Perc. O sistema repete cada pessoa numa segunda linha zerada; fica a linha com
 maior presença. E-mail e telefone não são guardados aqui (o contato vem do ACMS).
 
+As funções `dados_*` devolvem só dados (para o aplicativo); o texto do grupo é montado em
+`escola_sabatina_whatsapp.py`.
+
 Uso (dentro do container):
     python -m assessor.pastoral.escola_sabatina /app/dados/es/presenca-2026-09.xls --periodo=2026-09 --igreja="Cornélio Procópio"
 """
@@ -16,9 +19,9 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from assessor.comum import buscar_por_nome, mes_extenso as _mes, normalizar as normalizar_titulo, pct
+from assessor.comum import buscar_por_nome, normalizar as normalizar_titulo
 from assessor.models import FidelidadeMembro, Igreja, IndicadorValor, LoteImportacao, Membro, PresencaES
-from assessor.mordomia.fidelidade import MARCA_RESTRITA
+from assessor.pastoral import escola_sabatina_whatsapp
 
 COLUNAS = ("nome", "email", "telefone", "batizado", "tem_licao", "assinatura", "discipulando", "discipulado_ativo",
            "estudo_biblico", "amigo_fe", "presenca")
@@ -111,7 +114,7 @@ def ultimo_periodo(s: Session, igreja_id: int | None = None) -> str | None:
     return s.scalar(q)
 
 
-def _pelo_powerbi(s: Session, igreja: str) -> str | None:
+def _pelo_powerbi(s: Session, igreja: str) -> dict | None:
     """Presença e participação da igreja no Integrados (Power BI), quando não há a lista do Minha ES."""
     q = select(IndicadorValor).where(IndicadorValor.boletim == "bim", IndicadorValor.fonte == "oficial",
                                      IndicadorValor.igreja == igreja,
@@ -121,12 +124,11 @@ def _pelo_powerbi(s: Session, igreja: str) -> str | None:
         return None
     periodo = max(v.periodo for v in vals)
     por = {v.indicador: v.valor for v in vals if v.periodo == periodo}
-    return (f"📖 *Escola Sabatina — {igreja or 'distrito'}* ({_mes(periodo)}, Power BI Integrados)\n"
-            f"✅ Presença: *{pct(por.get('presenca_es'))}* · Participação: *{pct(por.get('participacao_es'))}*\n"
-            f"_A lista por pessoa vem do Minha ES; a conta do pastor abre só Cornélio Procópio._")
+    return {"tipo": "igreja_powerbi", "igreja": igreja, "periodo": periodo,
+            "presenca": por.get("presenca_es"), "participacao": por.get("participacao_es")}
 
 
-def _distrito_por_igreja(s: Session) -> str | None:
+def _distrito_por_igreja(s: Session) -> dict | None:
     """Presença e participação de cada igreja (Power BI) e, onde houver, a lista do Minha ES."""
     vals = list(s.scalars(select(IndicadorValor).where(
         IndicadorValor.boletim == "bim", IndicadorValor.fonte == "oficial",
@@ -139,81 +141,74 @@ def _distrito_por_igreja(s: Session) -> str | None:
         if v.periodo == periodo:
             por.setdefault(v.igreja, {})[v.indicador] = v.valor
     dist = por.pop("", {})
-    linhas = [f"📖 *Escola Sabatina — distrito por igreja* ({_mes(periodo)}, Power BI Integrados)",
-              f"Distrito: presença *{pct(dist.get('presenca_es'))}* · participação "
-              f"*{pct(dist.get('participacao_es'))}*", "", "_(presença · participação)_"]
-    for nome in sorted(por, key=lambda n: -(por[n].get("presenca_es") or 0)):
-        linhas.append(f"• {nome}: {pct(por[nome].get('presenca_es'))} · {pct(por[nome].get('participacao_es'))}")
-    com_lista = sorted({s.get(Igreja, i).nome for i in s.scalars(select(PresencaES.igreja_id).distinct()) if i})
-    if com_lista:
-        linhas.append(f"\n📋 Lista por pessoa (Minha ES): {', '.join(com_lista)}. Peça \"Escola Sabatina de "
-                      f"{com_lista[0]}\" para o detalhe.")
-    return "\n".join(linhas)
+    return {"tipo": "distrito_powerbi", "periodo": periodo,
+            "distrito": {"presenca": dist.get("presenca_es"), "participacao": dist.get("participacao_es")},
+            "igrejas": [{"nome": n, "presenca": por[n].get("presenca_es"), "participacao": por[n].get("participacao_es")}
+                        for n in sorted(por, key=lambda n: -(por[n].get("presenca_es") or 0))],
+            "com_lista": sorted({s.get(Igreja, i).nome for i in s.scalars(select(PresencaES.igreja_id).distinct())
+                                 if i})}
 
 
-def resumo_igreja(s: Session, igreja_id: int | None) -> str:
+def dados_resumo(s: Session, igreja_id: int | None) -> dict:
+    """A Escola Sabatina de uma igreja ou do distrito, só dados. "tipo" diz de onde veio: lista do Minha ES,
+    números do Power BI (igreja ou distrito por igreja) ou sem dados."""
     if igreja_id is None and (por_igreja := _distrito_por_igreja(s)):
         return por_igreja
     periodo = ultimo_periodo(s, igreja_id)
     if periodo is None:
         onde = s.get(Igreja, igreja_id).nome if igreja_id else "o distrito"
-        return (_pelo_powerbi(s, onde if igreja_id else "")
-                or f"Ainda não tenho a Escola Sabatina de {onde}. Ela vem do relatório de Presença do Minha ES.")
+        return _pelo_powerbi(s, onde if igreja_id else "") or {"tipo": "sem_dados", "onde": onde}
     q = select(PresencaES).where(PresencaES.periodo == periodo)
     if igreja_id:
         q = q.where(PresencaES.igreja_id == igreja_id)
     regs = list(s.scalars(q))
-    igrejas = sorted({s.get(Igreja, r.igreja_id).nome for r in regs if r.igreja_id})
     faixas = Counter(r.presenca for r in regs)
-    n = len(regs)
-    alguma = sum(1 for r in regs if r.presenca > 0)
-    linhas = [f"📖 *Escola Sabatina — {', '.join(igrejas)}* ({_mes(periodo)}, Minha ES)",
-              f"👥 {n} matriculados ({sum(r.batizado for r in regs)} batizados, "
-              f"{sum(not r.batizado for r in regs)} interessados)",
-              f"✅ Presença no mês: {alguma} vieram ao menos uma vez ({round(100 * alguma / n) if n else 0}%) · "
-              f"todos os sábados: {faixas[100]} · 3/4: {faixas[75]} · metade: {faixas[50]} · 1/4: {faixas[25]} · "
-              f"nenhum: {faixas[0]}",
-              f"📘 Com lição: {sum(r.tem_licao for r in regs)} · assinatura: {sum(r.assinatura for r in regs)} · "
-              f"amigo de fé: {sum(r.amigo_fe for r in regs)}",
-              f"🤝 Discipulando: {sum(r.discipulando for r in regs)} · estudo bíblico: "
-              f"{sum(r.estudo_biblico for r in regs)}"]
-    if not any(r.discipulando or r.estudo_biblico for r in regs):
-        linhas.append("⚠️ Ninguém marcado como discipulando ou com estudo bíblico no mês: confira se os professores "
-                      "lançaram esses relatos no cartão/quiz.")
-    sem_ligacao = sum(1 for r in regs if r.membro_id is None)
-    if sem_ligacao:
-        linhas.append(f"_{sem_ligacao} nomes do Minha ES não batem com o cadastro do ACMS (interessados ou grafia "
-                      "diferente)._")
-    return "\n".join(linhas)
+    return {"tipo": "minhaes", "periodo": periodo,
+            "igrejas": sorted({s.get(Igreja, r.igreja_id).nome for r in regs if r.igreja_id}),
+            "matriculados": len(regs), "batizados": sum(r.batizado for r in regs),
+            "interessados": sum(not r.batizado for r in regs), "vieram": sum(1 for r in regs if r.presenca > 0),
+            "faixas": {str(k): faixas[k] for k in (100, 75, 50, 25, 0)},
+            "com_licao": sum(r.tem_licao for r in regs), "assinatura": sum(r.assinatura for r in regs),
+            "amigo_fe": sum(r.amigo_fe for r in regs), "discipulando": sum(r.discipulando for r in regs),
+            "estudo_biblico": sum(r.estudo_biblico for r in regs),
+            "sem_ligacao": sum(1 for r in regs if r.membro_id is None)}
 
 
-def pessoa(s: Session, nome: str) -> str:
+def resumo_igreja(s: Session, igreja_id: int | None) -> str:
+    return escola_sabatina_whatsapp.resumo(dados_resumo(s, igreja_id))
+
+
+def dados_pessoa(s: Session, nome: str) -> dict:
+    """Só a pessoa pedida (dado restrito). Com mais de um nome parecido, só os nomes para escolher."""
     periodo = ultimo_periodo(s)
+    d = {"pedido": nome, "periodo": periodo, "achados": 0, "opcoes": [], "pessoa": None}
     if periodo is None:
-        return "Ainda não tenho dados da Escola Sabatina."
+        return d
     ids = {m.id for m in buscar_por_nome(s, nome)}
     regs = [r for r in s.scalars(select(PresencaES).where(PresencaES.periodo == periodo))
             if r.membro_id in ids or all(t in normalizar_titulo(r.nome) for t in normalizar_titulo(nome).split())]
-    if not regs:
-        return f"Não achei \"{nome}\" na Escola Sabatina de {_mes(periodo)}."
+    d["achados"] = len(regs)
     if len(regs) > 1:
-        return (f"Achei {len(regs)} pessoas com \"{nome}\" na Escola Sabatina. De qual?\n"
-                + "\n".join(f"• {r.nome}" for r in regs[:10]))
-    r = regs[0]
-    sim = lambda v: "sim" if v else "não"  # noqa: E731
-    return (f"{MARCA_RESTRITA} *{r.nome}* — Escola Sabatina ({_mes(periodo)})\n"
-            f"• Presença: *{r.presenca}%* dos sábados · lição: {sim(r.tem_licao)} · assinatura: {sim(r.assinatura)}\n"
-            f"• Discipulando: {sim(r.discipulando)} · estudo bíblico: {sim(r.estudo_biblico)} · "
-            f"amigo de fé: {sim(r.amigo_fe)}\n_Fonte: Minha ES._")
+        d["opcoes"] = [r.nome for r in regs[:10]]
+    elif regs:
+        r = regs[0]
+        d["pessoa"] = {"nome": r.nome, "presenca": r.presenca, "tem_licao": r.tem_licao, "assinatura": r.assinatura,
+                       "discipulando": r.discipulando, "estudo_biblico": r.estudo_biblico, "amigo_fe": r.amigo_fe}
+    return d
 
 
-def revisar_classificacao(s: Session, igreja_id: int | None) -> str:
+def pessoa(s: Session, nome: str) -> str:
+    return escola_sabatina_whatsapp.pessoa(dados_pessoa(s, nome))
+
+
+def dados_revisar_classificacao(s: Session, igreja_id: int | None) -> dict:
     """Quem está fora de "Frequente" no ACMS mas vem à ES e/ou dizima com regularidade (candidatos a revisar)."""
     periodo_es = ultimo_periodo(s, igreja_id)
     p_fid = s.scalar(select(func.max(FidelidadeMembro.periodo)).where(FidelidadeMembro.tipo == "dizimo"))
     q = select(Membro).where(Membro.e_membro, ~Membro.classificacao.like("1.%"))
     if igreja_id:
         q = q.where(Membro.igreja_id == igreja_id)
+    igrejas = {i.id: i.nome for i in s.scalars(select(Igreja))}
     candidatos = []
     for m in s.scalars(q.order_by(Membro.nome)):
         es = s.scalar(select(PresencaES).filter_by(membro_id=m.id, periodo=periodo_es)) if periodo_es else None
@@ -222,20 +217,15 @@ def revisar_classificacao(s: Session, igreja_id: int | None) -> str:
         vem = es is not None and es.presenca >= 50
         dizima = fid is not None and fid.meses >= 4
         if vem or dizima:
-            sinais = ([f"ES {es.presenca}%"] if vem else []) + ([f"dízimo {fid.meses}/12"] if dizima else [])
-            candidatos.append((m, sinais))
-    onde = s.get(Igreja, igreja_id).nome if igreja_id else "distrito"
-    if not candidatos:
-        return f"Ninguém fora de \"Frequente\" com sinais de frequência em {onde}."
-    igrejas = {i.id: i.nome for i in s.scalars(select(Igreja))}
-    linhas = [f"{MARCA_RESTRITA} *Revisar classificação — {onde}* ({len(candidatos)} pessoas)",
-              "Fora de \"Frequente\" no ACMS, mas vêm à ES (metade dos sábados ou mais) e/ou dizimam 4+ meses:"]
-    for m, sinais in candidatos:
-        situacao = m.classificacao.split(". ", 1)[-1] or "sem classificação"
-        ig = "" if igreja_id else f" ({igrejas.get(m.igreja_id, '')})"
-        linhas.append(f"• {m.nome}{ig} · {situacao} · {' · '.join(sinais)}")
-    linhas.append("_Se de fato frequentam, atualizar para Frequente no ACMS sobe o indicador de engajados._")
-    return "\n".join(linhas)
+            candidatos.append({"nome": m.nome, "igreja": igrejas.get(m.igreja_id, ""),
+                               "situacao": m.classificacao.split(". ", 1)[-1] or "sem classificação",
+                               "es_presenca": es.presenca if vem else None, "dizimo_meses": fid.meses if dizima else None})
+    return {"onde": igrejas.get(igreja_id) if igreja_id else "distrito", "por_igreja": igreja_id is None,
+            "candidatos": candidatos}
+
+
+def revisar_classificacao(s: Session, igreja_id: int | None) -> str:
+    return escola_sabatina_whatsapp.revisar_classificacao(dados_revisar_classificacao(s, igreja_id))
 
 
 def main(argv: list[str]) -> None:

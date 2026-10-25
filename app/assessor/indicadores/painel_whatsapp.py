@@ -6,7 +6,8 @@ o aplicativo use os mesmos dados com a sua própria tela.
 from datetime import date
 
 from assessor.comum import MESES, mes_curto, pct
-from assessor.indicadores.catalogo import ROTULOS
+from assessor.indicadores.catalogo import BOLETINS, ROTULOS
+from assessor.mordomia.fidelidade_whatsapp import categorias
 
 CLASSES = (("frequentes", "frequentes"), ("nao_frequentes", "não frequentes"), ("a_resgatar", "a resgatar"),
            ("a_transferir", "a transferir"))
@@ -82,9 +83,10 @@ def _indicadores(d: dict) -> list[str]:
 
 
 def _fidelidade(f: dict) -> list[str]:
-    partes = [f"{rot} regular {r['regulares']} de {r['total']} ({round(100 * r['regulares'] / r['total'])}%)"
-              for tipo, rot in (("dizimo", "dízimo"), ("oferta", "oferta")) if (r := f[tipo]) and r["total"]]
-    return ["💰 Fidelidade (ACMS, 12 meses): " + " · ".join(partes)] if partes else []
+    linhas = [f"   {rot}: {categorias(r, tipo)} · de {r['total']} (regulares 4+: "
+              f"{round(100 * r['regulares'] / r['total'])}%)"
+              for tipo, rot in (("dizimo", "Dízimo"), ("oferta", "Oferta")) if (r := f[tipo]) and r["total"]]
+    return ["💰 *Fidelidade* (ACMS, 12 meses)", *linhas] if linhas else []
 
 
 def _escola_sabatina(e: dict | None) -> list[str]:
@@ -139,3 +141,23 @@ def visao_distrito(d: dict) -> str:
     linhas += [_linha_igreja(i) for i in d["igrejas"]]
     linhas += ["", *_acompanhamento(d["acompanhamento"]), "", referencias(d["referencias"])]
     return "\n".join(linhas)
+
+
+def indicador(d: dict) -> str:
+    if d["nome"] is None:
+        return "Não conheço esse indicador. Os que tenho: " + ", ".join(d["conhecidos"]) + "."
+    linhas = [f"📈 *{d['nome']}* — {d['igreja'] or 'distrito'}"]
+    for f in d["fontes"]:
+        extra = [f"{f['pessoas']} pessoas" if f["pessoas"] is not None else "",
+                 f"{f['pontos']} pts" if f["pontos"] else "",
+                 f"meta {pct(f['meta'])}" if f["meta"] is not None else "",
+                 f"{f['crescimento']:+.1f}% vs ano anterior".replace(".", ",") if f["crescimento"] is not None else ""]
+        extra = [e for e in extra if e]
+        base = f" — {f['base']}" if f["base"] else ""
+        linhas.append(f"• {BOLETINS[f['boletim']]} ({mes_curto(f['periodo'])}): *{pct(f['valor'])}*{base}"
+                      + (" · " + " · ".join(extra) if extra else ""))
+        if f["por_igreja"]:
+            linhas.append("   " + " · ".join(f"{x['igreja']} {pct(x['valor'])}" for x in f["por_igreja"]))
+    if not d["fontes"]:
+        linhas.append("Ainda não tenho esse número no Power BI para este escopo.")
+    return "\n".join(linhas + ["", referencias(d["referencias"])])

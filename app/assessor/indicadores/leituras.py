@@ -18,9 +18,9 @@ import sys
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from assessor.indicadores.catalogo import BOLETINS, CATALOGO, indicador
+from assessor.indicadores import boletim_whatsapp
+from assessor.indicadores.catalogo import CATALOGO, indicador
 from assessor.indicadores.catalogo import pontos as pontos_formula
-from assessor.comum import mes_extenso as _mes
 from assessor.models import IndicadorValor
 
 CAMPOS = ("valor", "pessoas", "crescimento", "pontos", "meta", "monte", "nivel", "variacao_mes", "variacao_12m")
@@ -65,72 +65,54 @@ def _anterior(periodo: str) -> str:
     return f"{ano - 1}-12" if mes == 1 else f"{ano}-{mes - 1:02d}"
 
 
-def _num(v: float | None, casas: int = 1) -> str:
-    if v is None:
-        return "—"
-    return (f"{v:.{casas}f}".rstrip("0").rstrip(".") if casas else f"{v:.0f}").replace(".", ",")
-
-
 def _linhas(s: Session, periodo: str, boletim: str, escopo: str) -> list[IndicadorValor]:
     return list(s.scalars(select(IndicadorValor).filter_by(periodo=periodo, boletim=boletim, escopo=escopo,
                                                            fonte="oficial")))
 
 
-def resumo(s: Session, periodo: str, boletim: str) -> str | None:
-    """Texto para o WhatsApp: distrito, cada indicador, onde ganhar pontos e as igrejas."""
+def dados_resumo(s: Session, periodo: str, boletim: str) -> dict | None:
+    """Um boletim num mês, só dados: distrito, cada indicador, onde ganhar pontos e as igrejas."""
     dist = {v.indicador: v for v in _linhas(s, periodo, boletim, "distrito")}
     if not dist:
         return None
     antes = {v.indicador: v for v in _linhas(s, _anterior(periodo), boletim, "distrito")}
-    out = [f"📊 *{BOLETINS[boletim]} — {_mes(periodo)}*"]
-    if g := dist.get("geral"):
-        nivel = f" (nível {g.nivel})" if g.nivel is not None else ""
-        partes = [f"*{_num(g.pontos, 0)} pontos*", f"{g.monte}{nivel}" if g.monte else ""]
-        if g.variacao_mes is not None:
-            partes.append(f"{g.variacao_mes:+d} no mês")
-        if g.variacao_12m is not None:
-            partes.append(f"{g.variacao_12m:+d} em 12 meses")
-        out.append("Distrito: " + " · ".join(p for p in partes if p))
-    out.append("")
+    g = dist.get("geral")
+    d = {"boletim": boletim, "periodo": periodo,
+         "geral": {"pontos": g.pontos, "monte": g.monte, "nivel": g.nivel, "variacao_mes": g.variacao_mes,
+                   "variacao_12m": g.variacao_12m} if g else None,
+         "indicadores": []}
     calculados: dict[str, int] = {}
     for ind in CATALOGO[boletim]:
         v = dist.get(ind.codigo)
         if v is None:
             continue
-        if v.valor is None:
-            out.append(f"• {ind.nome}: sem número no boletim")
-            continue
-        pessoas = f" ({v.pessoas})" if v.pessoas is not None else ""
-        pts = f" — {v.pontos} pts" if v.pontos is not None else ""
-        if v.pontos is None and (calc := pontos_formula(v.valor, ind)) is not None:
-            calculados[ind.codigo] = calc
-            pts = f" — ≈{calc} pts (pela fórmula)"
-        a = antes.get(ind.codigo)
-        if a is not None and a.pontos is not None and v.pontos is not None:
-            pts += f" ({v.pontos - a.pontos:+d})"
-        meta = ""
-        if v.meta is not None and v.valor is not None:
-            meta = f" · meta {_num(v.meta)}% {'✅' if v.valor >= v.meta else '⚠️'}"
-        out.append(f"• {ind.nome}: {_num(v.valor)}%{pessoas}{pts}{meta}")
+        item = {"codigo": ind.codigo, "nome": ind.nome, "valor": v.valor, "pessoas": v.pessoas, "pontos": v.pontos,
+                "pontos_pela_formula": False, "variacao_pontos": None, "meta": v.meta}
+        if v.valor is not None:
+            if v.pontos is None and (calc := pontos_formula(v.valor, ind)) is not None:
+                calculados[ind.codigo] = calc
+                item.update(pontos=calc, pontos_pela_formula=True)
+            a = antes.get(ind.codigo)
+            if a is not None and a.pontos is not None and v.pontos is not None:
+                item["variacao_pontos"] = v.pontos - a.pontos
+        d["indicadores"].append(item)
     pts_por = {k: v.pontos for k, v in dist.items() if k != "geral" and v.pontos is not None} | calculados
-    if pts_por:
-        nomes = {i.codigo: i.nome for i in CATALOGO[boletim]}
-        fracos = sorted(pts_por.items(), key=lambda kv: kv[1])[:3]
-        out += ["", "🎯 *Onde há mais pontos a ganhar:* " + ", ".join(
-            f"{nomes[k]} ({'≈' if k in calculados else ''}{p})" for k, p in fracos)]
+    nomes = {i.codigo: i.nome for i in CATALOGO[boletim]}
+    d["mais_pontos_a_ganhar"] = [{"codigo": k, "nome": nomes[k], "pontos": p, "pela_formula": k in calculados}
+                                 for k, p in sorted(pts_por.items(), key=lambda kv: kv[1])[:3]]
     igrejas = [v for v in _linhas(s, periodo, boletim, "igreja") if v.indicador == "geral"]
-    if igrejas:
-        out += ["", "⛪ *Igrejas:*"]
-        for v in sorted(igrejas, key=lambda v: (-(v.pontos or 0), -(v.nivel or 0), v.igreja)):
-            partes = [f"{v.pontos} pts" if v.pontos is not None else "",
-                      v.monte or (f"nível {v.nivel}" if v.nivel is not None else "")]
-            var = f" ({v.variacao_mes:+d} no mês)" if v.variacao_mes is not None else ""
-            out.append(f"• {v.igreja}: {' · '.join(p for p in partes if p) or '—'}{var}")
-    zerados = sorted({v.igreja for v in _linhas(s, periodo, boletim, "igreja")
-                      if v.indicador in ("comunhao", "missao") and v.valor == 0})
-    if zerados:
-        out += ["", "⚠️ Comunhão/Missão em 0% (provável chamada da ES não lançada): " + ", ".join(zerados)]
-    return "\n".join(out)
+    d["igrejas"] = [{"nome": v.igreja, "pontos": v.pontos, "monte": v.monte, "nivel": v.nivel,
+                     "variacao_mes": v.variacao_mes}
+                    for v in sorted(igrejas, key=lambda v: (-(v.pontos or 0), -(v.nivel or 0), v.igreja))]
+    d["comunhao_missao_zeradas"] = sorted({v.igreja for v in _linhas(s, periodo, boletim, "igreja")
+                                           if v.indicador in ("comunhao", "missao") and v.valor == 0})
+    return d
+
+
+def resumo(s: Session, periodo: str, boletim: str) -> str | None:
+    """Texto para o WhatsApp (montado em boletim_whatsapp.py a partir de dados_resumo)."""
+    d = dados_resumo(s, periodo, boletim)
+    return boletim_whatsapp.resumo(d) if d else None
 
 
 def ultimo_periodo(s: Session, boletim: str) -> str | None:

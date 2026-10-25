@@ -1,0 +1,108 @@
+"""Os dados que o aplicativo vai receber: completos, em formato JSON e sem formatação do WhatsApp."""
+import json
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from assessor.db import Base
+from assessor.indicadores import leituras, painel
+from assessor.models import FidelidadeMembro, Igreja, Membro, PresencaES
+from assessor.mordomia import fidelidade
+from assessor.pastoral import escola_sabatina as es
+
+FORMATACAO = ("*", "🔒", "📖", "⛪", "📊", "•")
+
+
+def sem_formatacao(d) -> bool:
+    texto = json.dumps(d, ensure_ascii=False)  # também prova que o aplicativo consegue ler
+    return not any(c in texto for c in FORMATACAO)
+
+
+@pytest.fixture
+def s():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as sessao:
+        sert, ura = Igreja(nome="Sertaneja"), Igreja(nome="Uraí")
+        sessao.add_all([sert, ura])
+        sessao.flush()
+        ms = [Membro(nome="Ana Lima", igreja_id=sert.id, classificacao="1. Frequente"),
+              Membro(nome="Ana Souza", igreja_id=sert.id, classificacao="2. Não frequente"),
+              Membro(nome="Bruno Reis", igreja_id=ura.id, classificacao="1. Frequente")]
+        sessao.add_all(ms)
+        sessao.flush()
+        sessao.add_all([FidelidadeMembro(membro_id=ms[0].id, periodo="2026-09", tipo="dizimo", meses=12),
+                        FidelidadeMembro(membro_id=ms[1].id, periodo="2026-09", tipo="dizimo", meses=5),
+                        FidelidadeMembro(membro_id=ms[2].id, periodo="2026-09", tipo="dizimo", meses=0),
+                        PresencaES(nome="Ana Lima", membro_id=ms[0].id, igreja_id=sert.id, periodo="2026-09",
+                                   presenca=75, tem_licao=True)])
+        sessao.commit()
+        leituras.gravar(sessao, {
+            "periodo": "2026-09", "boletim": "bim", "origem": "Power BI BIM, atualizado em 16/10/2026",
+            "distrito": {"geral": {"pontos": 530, "monte": "Monte Moriá", "nivel": 3},
+                         "indicadores": {"dizimistas": {"valor": 47, "pessoas": 133, "pontos": 937, "meta": 46},
+                                         "presenca_es": {"valor": 51}}},
+            "igrejas": [{"nome": "Sertaneja", "geral": {"nivel": 4},
+                         "indicadores": {"dizimistas": {"valor": 46}, "presenca_es": {"valor": 66}}},
+                        {"nome": "Uraí", "indicadores": {"dizimistas": {"valor": 62}, "presenca_es": {"valor": 58}}}]})
+        yield sessao
+
+
+def test_fidelidade_por_igreja(s):
+    d = fidelidade.dados_por_igreja(s, None, "dizimo")
+    assert sem_formatacao(d)
+    assert [i["nome"] for i in d["igrejas"]] == ["Sertaneja", "Uraí"]
+    sert = d["igrejas"][0]
+    assert (sert["recorrentes"], sert["sazonais"], sert["pontuais"], sert["nenhum"]) == (1, 1, 0, 0)
+    assert (sert["regulares"], sert["total"]) == (2, 2)
+    assert [c["classe"] for c in sert["classes"]] == ["Frequente", "Não frequente"]
+    assert d["distrito"] == {"recorrentes": 1, "sazonais": 1, "pontuais": 0, "nenhum": 1, "regulares": 2,
+                             "total": 3}
+    assert fidelidade.dados_por_igreja(s, None, "oferta")["periodo"] is None
+
+
+def test_fidelidade_pessoa_so_quem_foi_pedido(s):
+    varios = fidelidade.dados_pessoa(s, "Ana")
+    assert varios["achados"] == 2 and varios["pessoa"] is None and varios["registros"] == []
+    assert varios["opcoes"] == [{"nome": "Ana Lima", "igreja": "Sertaneja"}, {"nome": "Ana Souza", "igreja": "Sertaneja"}]
+    um = fidelidade.dados_pessoa(s, "Ana Souza")
+    assert sem_formatacao(um)
+    assert um["pessoa"] == {"nome": "Ana Souza", "igreja": "Sertaneja", "classe": "Não frequente"}
+    assert um["registros"] == [{"tipo": "dizimo", "periodo": "2026-09", "meses": 5, "categoria": "sazonais"}]
+
+
+def test_escola_sabatina(s):
+    d = es.dados_resumo(s, None)
+    assert sem_formatacao(d) and d["tipo"] == "distrito_powerbi"
+    assert d["distrito"]["presenca"] == 51 and [i["nome"] for i in d["igrejas"]] == ["Sertaneja", "Uraí"]
+    assert d["com_lista"] == ["Sertaneja"]
+    sert = es.dados_resumo(s, s.get(Igreja, 1).id)
+    assert sert["tipo"] == "minhaes" and sert["vieram"] == 1 and sert["faixas"]["75"] == 1
+    ura = es.dados_resumo(s, s.get(Igreja, 2).id)
+    assert (ura["tipo"], ura["presenca"]) == ("igreja_powerbi", 58)
+    p = es.dados_pessoa(s, "Ana Lima")
+    assert p["pessoa"]["presenca"] == 75 and p["pessoa"]["tem_licao"] is True
+    rev = es.dados_revisar_classificacao(s, None)
+    assert rev["candidatos"] == [{"nome": "Ana Souza", "igreja": "Sertaneja", "situacao": "Não frequente",
+                                  "es_presenca": None, "dizimo_meses": 5}]
+
+
+def test_indicador(s):
+    d = painel.dados_indicador(s, "dizimistas", None)
+    assert sem_formatacao(d)
+    f = d["fontes"][0]
+    assert (f["boletim"], f["valor"], f["pessoas"], f["meta"]) == ("bim", 47, 133, 46)
+    assert f["por_igreja"] == [{"igreja": "Uraí", "valor": 62}, {"igreja": "Sertaneja", "valor": 46}]
+    assert painel.dados_indicador(s, "inventado", None)["nome"] is None
+
+
+def test_resumo_do_boletim(s):
+    d = leituras.dados_resumo(s, "2026-09", "bim")
+    assert sem_formatacao(d)
+    assert d["geral"]["pontos"] == 530
+    diz = next(i for i in d["indicadores"] if i["codigo"] == "dizimistas")
+    assert (diz["valor"], diz["pontos"], diz["pontos_pela_formula"]) == (47, 937, False)
+    assert [i["nome"] for i in d["igrejas"]] == ["Sertaneja"]  # só quem tem a pontuação geral
+    assert leituras.dados_resumo(s, "2026-01", "bim") is None

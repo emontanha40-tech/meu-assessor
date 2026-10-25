@@ -13,9 +13,9 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from assessor.comum import mes_curto as _mes, pct as _pct
 from assessor.indicadores import painel_whatsapp
-from assessor.indicadores.catalogo import BOLETINS, CATALOGO, DEFINICOES, MESMA_DEFINICAO
+from assessor.indicadores.catalogo import CATALOGO, DEFINICOES, MESMA_DEFINICAO
+from assessor.mordomia import fidelidade
 from assessor.models import (EstudoBiblico, FidelidadeMembro, Igreja, IndicadorValor, Lider, LoteImportacao, Membro,
                              PresencaES, Visita)
 
@@ -159,8 +159,9 @@ def _boletim(of: dict[str, IndicadorValor], boletim: str) -> dict | None:
     }
 
 
-def _regulares(s: Session, igreja_id: int | None, tipo: str) -> tuple[int, int] | None:
-    """(regulares 4+ meses, total) na fidelidade do ACMS; None se ainda não importada."""
+def _regulares(s: Session, igreja_id: int | None, tipo: str) -> dict | None:
+    """Categorias da fidelidade do ACMS (recorrentes, sazonais, pontuais, nenhum, regulares 4+, total);
+    None se ainda não importada."""
     periodo = s.scalar(select(func.max(FidelidadeMembro.periodo)).where(FidelidadeMembro.tipo == tipo))
     if periodo is None:
         return None
@@ -168,15 +169,13 @@ def _regulares(s: Session, igreja_id: int | None, tipo: str) -> tuple[int, int] 
          .where(FidelidadeMembro.periodo == periodo, FidelidadeMembro.tipo == tipo, Membro.e_membro))
     if igreja_id:
         q = q.where(Membro.igreja_id == igreja_id)
-    meses = list(s.scalars(q))
-    return sum(1 for m in meses if m >= 4), len(meses)
+    return fidelidade.contar(list(s.scalars(q)))
 
 
 def _fidelidade(s: Session, igreja_id: int | None) -> dict:
     out = {}
     for tipo in ("dizimo", "oferta"):
-        r = _regulares(s, igreja_id, tipo)
-        out[tipo] = {"regulares": r[0], "total": r[1]} if r else None
+        out[tipo] = _regulares(s, igreja_id, tipo)
     return out
 
 
@@ -261,7 +260,8 @@ def dados_distrito(s: Session, hoje: date) -> dict:
             "dizimistas": _valor_atual({"c1s1": oc, "bim": ob}, rec, "dizimistas"),
             "comunhao": _valor(ob, "comunhao"),
             "presenca_es": _valor(ob, "presenca_es"),
-            "dizimo_regulares": reg[0] if reg else None, "dizimo_total": reg[1] if reg else None,
+            "dizimo_regulares": reg["regulares"] if reg else None, "dizimo_total": reg["total"] if reg else None,
+            "dizimo_recorrentes": reg["recorrentes"] if reg else None,
         })
     return {
         "c1s1_geral": _geral(_oficiais(s, "c1s1", "").get("geral")),
@@ -287,14 +287,16 @@ def nomes_indicadores() -> dict[str, str]:
     return out
 
 
-def consultar_indicador(s: Session, codigo: str, igreja: Igreja | None) -> str:
+def dados_indicador(s: Session, codigo: str, igreja: Igreja | None) -> dict:
+    """Um indicador numa igreja ou no distrito, só dados. O mesmo número nos dois boletins: vale o mais atualizado."""
     nome = nomes_indicadores().get(codigo)
+    d = {"codigo": codigo, "nome": nome, "igreja": igreja.nome if igreja else None, "fontes": [],
+         "referencias": dados_referencias(s)}
     if nome is None:
-        return "Não conheço esse indicador. Os que tenho: " + ", ".join(nomes_indicadores().values()) + "."
-    linhas = [f"📈 *{nome}* — {igreja.nome if igreja else 'distrito'}"]
-    achou = False
+        d["conhecidos"] = list(nomes_indicadores().values())
+        return d
     boletins = list(CATALOGO)
-    if codigo in MESMA_DEFINICAO:  # o mesmo número nos dois boletins: vale só o mais atualizado
+    if codigo in MESMA_DEFINICAO:
         rec = _recencia(s)
         boletins.sort(key=lambda x: rec.get(x, ("", "")), reverse=True)
     for b in boletins:
@@ -303,22 +305,19 @@ def consultar_indicador(s: Session, codigo: str, igreja: Igreja | None) -> str:
         v = _oficiais(s, b, igreja.nome if igreja else "").get(codigo)
         if v is None or v.valor is None:
             continue
-        if achou and codigo in MESMA_DEFINICAO:
+        if d["fontes"] and codigo in MESMA_DEFINICAO:
             break
-        achou = True
-        extra = [f"{v.pessoas} pessoas" if v.pessoas is not None else "", f"{v.pontos} pts" if v.pontos else "",
-                 f"meta {_pct(v.meta)}" if v.meta is not None else "",
-                 f"{v.crescimento:+.1f}% vs ano anterior".replace(".", ",") if v.crescimento is not None else ""]
-        base = f" — {DEFINICOES[codigo][b]}" if b in DEFINICOES.get(codigo, {}) else ""
-        linhas.append(f"• {BOLETINS[b]} ({_mes(v.periodo)}): *{_pct(v.valor)}*{base}"
-                      + (" · " + " · ".join(e for e in extra if e) if any(extra) else ""))
+        por = []
         if igreja is None:  # no distrito, mostra também por igreja
-            p = v.periodo
-            por = list(s.scalars(select(IndicadorValor).filter_by(boletim=b, periodo=p, escopo="igreja",
-                                                                  indicador=codigo, fonte="oficial")))
-            por = sorted((x for x in por if x.valor is not None), key=lambda x: -x.valor)
-            if por:
-                linhas.append("   " + " · ".join(f"{x.igreja} {_pct(x.valor)}" for x in por))
-    if not achou:
-        linhas.append("Ainda não tenho esse número no Power BI para este escopo.")
-    return "\n".join(linhas + ["", referencias(s)])
+            linhas = s.scalars(select(IndicadorValor).filter_by(boletim=b, periodo=v.periodo, escopo="igreja",
+                                                                indicador=codigo, fonte="oficial"))
+            por = [{"igreja": x.igreja, "valor": x.valor}
+                   for x in sorted((x for x in linhas if x.valor is not None), key=lambda x: -x.valor)]
+        d["fontes"].append({"boletim": b, "periodo": v.periodo, "valor": v.valor,
+                            "base": DEFINICOES.get(codigo, {}).get(b), "pessoas": v.pessoas, "pontos": v.pontos,
+                            "meta": v.meta, "crescimento": v.crescimento, "por_igreja": por})
+    return d
+
+
+def consultar_indicador(s: Session, codigo: str, igreja: Igreja | None) -> str:
+    return painel_whatsapp.indicador(dados_indicador(s, codigo, igreja))

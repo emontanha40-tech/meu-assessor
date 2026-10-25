@@ -15,6 +15,10 @@ MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "a
 
 _LIGACOES = {"da", "de", "do", "dos", "das"}
 
+# Começo das respostas com dado individual restrito: o histórico enviado à IA externa troca o texto por
+# "[dado restrito]" (ver processamento.py).
+MARCA_RESTRITA = "🔒"
+
 
 def mes_extenso(periodo: str) -> str:
     """"2026-09" → "setembro/2026"."""

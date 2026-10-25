@@ -1,11 +1,14 @@
 """Fidelidade no dízimo e na oferta (relatório "Fidelidade da Igreja" do ACMS), por igreja e por pessoa.
 
 O que se guarda e se mostra é a REGULARIDADE: em quantos dos últimos 12 meses houve lançamento identificado.
-Valores em dinheiro nunca entram aqui. Faixas do próprio ACMS: 4 a 12 meses (regular), 1 a 3 (ocasional), zero.
+Valores em dinheiro nunca entram aqui. Categorias do Power BI (Fidelidade Institucional, BIM-08): recorrente
+(8 a 12 meses), sazonal (4 a 7), pontual (1 a 3) e não dizimista (nenhum). Regular = 4 ou mais meses
+(recorrente + sazonal), a régua de "membros engajados" no 7Mount.
 "Fidelidade" é o nome do relatório oficial do ACMS; não é avaliação espiritual de ninguém.
 
-Proteção: as respostas começam com MARCA_RESTRITA, e o histórico enviado à IA externa troca esse texto por
-"[dado restrito]". Cada consulta fica na auditoria.
+As funções `dados_*` devolvem só dados (para o aplicativo); o texto do grupo é montado em
+`fidelidade_whatsapp.py`. Proteção: as respostas começam com MARCA_RESTRITA (assessor/comum.py), e o histórico
+enviado à IA externa troca esse texto por "[dado restrito]". Cada consulta fica na auditoria.
 
 Importação (dentro do container), a partir do Excel "Nome de Membros" do ACMS ou do CSV já extraído:
     python -m assessor.mordomia.fidelidade /app/dados/acms/fidelidade.xlsx --periodo=2026-09 [--tipo=oferta]
@@ -19,24 +22,24 @@ from pathlib import Path
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from assessor.anp.extracao import normalizar_titulo
-from assessor.comum import MESES, buscar_por_nome
+from assessor.comum import buscar_por_nome, normalizar as normalizar_titulo
+from assessor.mordomia import fidelidade_whatsapp
 from assessor.models import FidelidadeMembro, Igreja, LoteImportacao, Membro
 
-MARCA_RESTRITA = "🔒"
 TIPOS = {"dizimo": "dízimo", "oferta": "oferta"}
-NO_NA = {"dizimo": "no dízimo", "oferta": "na oferta"}
+CATEGORIAS = ("recorrentes", "sazonais", "pontuais", "nenhum")
 CLASSES = (("1.", "Frequente"), ("2.", "Não frequente"), ("3.", "A transferir"), ("5.", "A resgatar"))
 
 
-def _faixa(meses: int) -> str:
-    return "regular (4 a 12 meses)" if meses >= 4 else "ocasional (1 a 3 meses)" if meses >= 1 else "sem registro"
+def categoria(meses: int) -> str:
+    """Faixas do Power BI: recorrente 8–12 meses, sazonal 4–7, pontual 1–3, nenhum 0."""
+    return "recorrentes" if meses >= 8 else "sazonais" if meses >= 4 else "pontuais" if meses >= 1 else "nenhum"
 
 
-def _janela(periodo: str) -> str:
-    ano, mes = map(int, periodo.split("-"))
-    ini_mes, ini_ano = (mes % 12) + 1, ano - 1 if mes < 12 else ano
-    return f"{MESES[ini_mes - 1][:3]}/{str(ini_ano)[2:]} a {MESES[mes - 1][:3]}/{str(ano)[2:]}"
+def contar(meses: list[int]) -> dict:
+    """Quantos em cada categoria, mais os regulares (4+ meses) e o total."""
+    c = Counter(categoria(m) for m in meses)
+    return {**{k: c[k] for k in CATEGORIAS}, "regulares": c["recorrentes"] + c["sazonais"], "total": len(meses)}
 
 
 def _classe(m: Membro) -> str:
@@ -112,64 +115,56 @@ def _registros(s: Session, periodo: str, tipo: str, igreja_id: int | None):
     return list(s.execute(q))
 
 
-def _linha(c: Counter, total: int) -> str:
-    pct = round(100 * c["r"] / total) if total else 0
-    return f"{c['r']} regulares ({pct}%) · {c['o']} ocasionais · {c['z']} sem registro · de {total}"
+def dados_por_igreja(s: Session, igreja_id: int | None = None, tipo: str = "dizimo") -> dict:
+    """Faixas por igreja e, dentro de cada igreja, por classificação do ACMS (só contagens, nunca valores)."""
+    periodo = ultimo_periodo(s, tipo)
+    igrejas = {i.id: i.nome for i in s.scalars(select(Igreja))}
+    d = {"tipo": tipo, "periodo": periodo, "onde": igrejas.get(igreja_id, "distrito") if igreja_id else "distrito",
+         "igrejas": [], "distrito": None}
+    if periodo is None:
+        return d
+    por: dict[str, dict[str, list[int]]] = {}
+    for f, m in _registros(s, periodo, tipo, igreja_id):
+        por.setdefault(igrejas.get(m.igreja_id, "sem igreja"), {}).setdefault(_classe(m), []).append(f.meses)
+    todos = []
+    for igreja in sorted(por, key=lambda n: -sum(len(v) for v in por[n].values())):
+        cls = por[igreja]
+        meses = [x for v in cls.values() for x in v]
+        todos += meses
+        d["igrejas"].append({"nome": igreja, **contar(meses),
+                             "classes": [{"classe": rot, **contar(cls[rot])}
+                                         for _, rot in CLASSES + (("", "Sem classificação"),) if rot in cls]})
+    if not igreja_id and len(por) > 1:
+        d["distrito"] = contar(todos)
+    return d
 
 
 def por_igreja(s: Session, igreja_id: int | None = None, tipo: str = "dizimo") -> str:
-    """Faixas por igreja e, dentro de cada igreja, por classificação do ACMS (só contagens)."""
-    periodo = ultimo_periodo(s, tipo)
-    if periodo is None:
-        return f"Ainda não tenho os dados de fidelidade {NO_NA[tipo]}. Eles vêm do relatório do ACMS."
-    regs = _registros(s, periodo, tipo, igreja_id)
-    igrejas = {i.id: i.nome for i in s.scalars(select(Igreja))}
-    por: dict[str, dict[str, Counter]] = {}
-    for f, m in regs:
-        faixa = "r" if f.meses >= 4 else "o" if f.meses >= 1 else "z"
-        por.setdefault(igrejas.get(m.igreja_id, "sem igreja"), {}).setdefault(_classe(m), Counter())[faixa] += 1
-    onde = igrejas.get(igreja_id, "distrito") if igreja_id else "distrito"
-    linhas = [f"{MARCA_RESTRITA} *Fidelidade {NO_NA[tipo]} — {onde}* ({_janela(periodo)}, ACMS)"]
-    total_geral = Counter()
-    for igreja in sorted(por, key=lambda n: -sum(sum(c.values()) for c in por[n].values())):
-        cls = por[igreja]
-        soma = sum(cls.values(), Counter())
-        total_geral += soma
-        linhas.append(f"\n⛪ *{igreja}*: {_linha(soma, sum(soma.values()))}")
-        for _, rot in CLASSES + (("", "Sem classificação"),):
-            if rot in cls:
-                linhas.append(f"   • {rot}: {_linha(cls[rot], sum(cls[rot].values()))}")
-    if not igreja_id and len(por) > 1:
-        linhas.append(f"\n*Distrito*: {_linha(total_geral, sum(total_geral.values()))}")
-    linhas.append("\n_Regular = lançamento identificado em 4 a 12 dos 12 meses (régua do ACMS e do 7Mount). "
-                  "Sem valores._")
-    return "\n".join(linhas)
+    return fidelidade_whatsapp.por_igreja(dados_por_igreja(s, igreja_id, tipo))
 
 
-def pessoa(s: Session, nome: str, tipo: str | None = None) -> str:
-    """Só a pessoa pedida. Com mais de um nome parecido, pergunta qual — sem mostrar dado de ninguém."""
+def dados_pessoa(s: Session, nome: str, tipo: str | None = None) -> dict:
+    """Só a pessoa pedida. Com mais de um nome parecido, só os nomes para escolher, sem dado de ninguém."""
     achados = [m for m in buscar_por_nome(s, nome) if m.e_membro]
-    if not achados:
-        return f"Não achei ninguém com \"{nome}\" no cadastro."
+    d = {"pedido": nome, "achados": len(achados), "opcoes": [], "pessoa": None, "registros": []}
+    igrejas = {i.id: i.nome for i in s.scalars(select(Igreja))}
     if len(achados) > 1:
-        igrejas = {i.id: i.nome for i in s.scalars(select(Igreja))}
-        opcoes = "\n".join(f"• {m.nome} ({igrejas.get(m.igreja_id, '')})" for m in achados[:10])
-        mais = f"\n… e mais {len(achados) - 10}. Me diga o sobrenome." if len(achados) > 10 else ""
-        return f"Achei {len(achados)} pessoas com \"{nome}\". De qual você quer a fidelidade?\n{opcoes}{mais}"
+        d["opcoes"] = [{"nome": m.nome, "igreja": igrejas.get(m.igreja_id, "")} for m in achados[:10]]
+    if len(achados) != 1:
+        return d
     m = achados[0]
-    igreja = s.get(Igreja, m.igreja_id).nome if m.igreja_id else ""
-    linhas = [f"{MARCA_RESTRITA} *{m.nome}* — {igreja} · {_classe(m)}"]
-    achou = False
+    d["pessoa"] = {"nome": m.nome, "igreja": igrejas.get(m.igreja_id, "") if m.igreja_id else "",
+                   "classe": _classe(m)}
     for t in ([tipo] if tipo else list(TIPOS)):
         p = ultimo_periodo(s, t)
         reg = s.scalar(select(FidelidadeMembro).filter_by(membro_id=m.id, periodo=p, tipo=t)) if p else None
         if reg is not None:
-            achou = True
-            linhas.append(f"• {TIPOS[t].capitalize()}: *{reg.meses} de 12 meses* ({_janela(p)}) — {_faixa(reg.meses)}")
-    if not achou:
-        linhas.append("• Sem dado de fidelidade importado para esta pessoa.")
-    linhas.append("_Fonte: ACMS, Fidelidade da Igreja. Só regularidade, sem valores._")
-    return "\n".join(linhas)
+            d["registros"].append({"tipo": t, "periodo": p, "meses": reg.meses, "categoria": categoria(reg.meses)})
+    return d
+
+
+def pessoa(s: Session, nome: str, tipo: str | None = None) -> str:
+    return fidelidade_whatsapp.pessoa(dados_pessoa(s, nome, tipo))
 
 
 def main(argv: list[str]) -> None:

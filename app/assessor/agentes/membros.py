@@ -54,7 +54,8 @@ fidelidade_pessoa|escola_sabatina|es_pessoa|revisar_classificacao|outro", "nome"
   "estudos bíblicos de Sertaneja", "ofertantes"). indicador = código da lista; igreja = vazio para o distrito.
   "batismos"/"quantos batismos" → b_quant; "batismos de qualidade" → b_quali; "instrutores" → instrutores.
 - fidelidade: regularidade no dízimo/oferta por igreja e classificação ("fidelidade no dízimo", "dizimistas por
-  classificação em Sertaneja", "quantos dizimam regularmente"). igreja = vazio para o distrito.
+  classificação em Sertaneja", "quantos dizimam regularmente", "dizimistas recorrentes, sazonais e pontuais",
+  "quantos não dizimistas em Uraí"). igreja = vazio para o distrito.
   tipo = "dizimo" ou "oferta" (vazio = dizimo).
 - fidelidade_pessoa: a fidelidade de UMA pessoa pelo nome ("fidelidade do João Pereira", "a Keila dizima?",
   "quantos meses o Pedro dizimou"). nome = como foi dito; tipo = "dizimo", "oferta" ou vazio (os dois).

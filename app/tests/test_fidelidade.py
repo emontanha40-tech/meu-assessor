@@ -53,17 +53,27 @@ def test_importa_so_meses_e_reimportar_atualiza(s):
 def test_por_igreja_e_classificacao(s):
     r = fidelidade.por_igreja(s)
     assert r.startswith("🔒 *Fidelidade no dízimo — distrito* (out/25 a set/26, ACMS)")
-    assert "⛪ *Sertaneja*: 2 regulares (67%) · 0 ocasionais · 1 sem registro · de 3" in r
-    assert "   • Frequente: 1 regulares (50%) · 0 ocasionais · 1 sem registro · de 2" in r
-    assert "   • Não frequente: 1 regulares (100%)" in r
-    assert "⛪ *Uraí*: 0 regulares (0%) · 1 ocasionais" in r
-    assert "*Distrito*: 2 regulares (50%) · 1 ocasionais · 1 sem registro · de 4" in r
+    assert ("⛪ *Sertaneja*: 1 recorrente · 1 sazonal · 1 não dizimista · de 3 (regulares 4+: 2, 67%)"
+            in r)
+    assert "   • Frequente: 1 recorrente · 1 não dizimista · de 2 (regulares 4+: 1, 50%)" in r
+    assert "   • Não frequente: 1 sazonal · de 1 (regulares 4+: 1, 100%)" in r
+    assert "⛪ *Uraí*: 1 pontual · de 1 (regulares 4+: 0, 0%)" in r
+    assert ("*Distrito*: 1 recorrente · 1 sazonal · 1 pontual · 1 não dizimista · de 4 (regulares 4+: 2, 50%)"
+            in r)
+    assert "Recorrente = 8 a 12 dos 12 meses · sazonal = 4 a 7 · pontual = 1 a 3" in r
+
+
+def test_categorias_do_power_bi():
+    assert [fidelidade.categoria(m) for m in (12, 8, 7, 4, 3, 1, 0)] == [
+        "recorrentes", "recorrentes", "sazonais", "sazonais", "pontuais", "pontuais", "nenhum"]
+    assert fidelidade.contar([12, 9, 5, 2, 0, 0]) == {"recorrentes": 2, "sazonais": 1, "pontuais": 1, "nenhum": 2,
+                                                      "regulares": 3, "total": 6}
 
 
 def test_individual_so_do_nome_pedido(s):
     r = fidelidade.pessoa(s, "Bruno")
     assert r.startswith("🔒 *Bruno Lima* — Sertaneja · Não frequente")
-    assert "Dízimo: *5 de 12 meses* (out/25 a set/26) — regular (4 a 12 meses)" in r
+    assert "Dízimo: *5 de 12 meses* (out/25 a set/26) — sazonal (4 a 7 meses)" in r
     assert "Ana" not in r and "Carla" not in r
     ambiguo = fidelidade.pessoa(s, "Lima")
     assert "Achei 2 pessoas" in ambiguo and "meses" not in ambiguo  # não mostra o dado de ninguém
@@ -73,7 +83,7 @@ def test_comando_e_auditoria_e_fora_do_historico_da_ia(s):
     respostas = iter([{"intencao": "pastoral"}, {"acao": "fidelidade_pessoa", "nome": "Davi"}])
     ia = type("IA", (), {"json_chat": lambda self, sist, u: next(respostas)})()
     r = coordenar("quantos meses o Davi dizimou?", ia, Contexto(s=s)).resposta
-    assert "Davi Rocha" in r and "2 de 12 meses" in r and "ocasional" in r
+    assert "Davi Rocha" in r and "2 de 12 meses" in r and "pontual (1 a 3 meses)" in r
     assert s.scalar(select(LogAuditoria).where(LogAuditoria.acao == "fidelidade.pessoa")).escopo == "Davi"
     s.add_all([Mensagem(wa_id="e1", direcao="entrada", texto="quantos meses o Davi dizimou?"),
                Mensagem(wa_id="s1", direcao="saida", texto=f"{PREFIXO_ROBO} {r}"),
