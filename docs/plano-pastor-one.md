@@ -171,7 +171,7 @@ Cada etapa termina com testes, commit, conferência no grupo (o WhatsApp continu
 | **C. API v1 + login** ✅ (25/10/2026; falta o pastor criar o próprio acesso) | `/api/v1` só leitura, login senha + código de 6 dígitos, auditoria do 🔒, só neste PC | cada rota = mesmo dado do WhatsApp; sem login = 401; 🔒 auditado | média |
 | **D. Pastor One v0 com dados de teste** ✅ (25/10/2026, telas da Fase 2; aguarda conferência do pastor) | PWA com Visão geral, Igrejas, Indicadores, Mordomia, ES; banco de demonstração separado, com dados fictícios marcados | validação da seção 9 | média/alta |
 | **E. Conectar dados reais** | o mesmo app apontado para o banco real (só o pastor, neste PC) | números iguais ao grupo; nenhum dado fictício visível | baixa |
-| **F. Relatórios e PDF** | relatório mensal do distrito e por igreja, PDF no servidor, enviar ao grupo | PDF com fonte/período em cada número; mesmo PDF no app e no WhatsApp | média |
+| **F. Relatórios e PDF** ✅ (26/10/2026) | relatório mensal do distrito e por igreja, PDF no servidor, enviar ao grupo | PDF com fonte/período em cada número; mesmo PDF no app e no WhatsApp | média |
 | **G. Automações e alertas no app** | central de automações; alertas (abaixo da meta, queda, leitura atrasada, falha) conforme preferências | alerta só quando configurado; nada novo roda sem aprovação | média |
 | **H. Assistente no app + demais telas** | perguntas em linguagem natural; Membros, Pastoral, Agenda, Fontes | resposta com fonte e data; dado 🔒 nunca vai à IA externa | média |
 | **I. Celular** | acesso fora de casa por rede privada | portas fechadas para a internet | baixa |

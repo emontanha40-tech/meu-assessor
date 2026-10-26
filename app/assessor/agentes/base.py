@@ -38,6 +38,7 @@ class Contexto:
     origem: str = "texto"  # texto | audio
     historico: list[tuple[str, str]] = field(default_factory=list)  # (quem, texto), mais antiga primeiro
     canal: Any = None  # Canal do WhatsApp, para envios aprovados a terceiros (aniversários)
+    enviar_arquivo: Callable[[bytes, str, str], None] | None = None  # (conteúdo, nome do arquivo, legenda) ao grupo
 
 
 DIAS_SEMANA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]

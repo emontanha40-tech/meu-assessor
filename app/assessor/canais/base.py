@@ -25,6 +25,11 @@ class Canal(Protocol):
         """Envia e devolve o ID da mensagem criada."""
         ...
 
+    def enviar_documento(self, chat_id: str, conteudo: bytes, nome_arquivo: str, legenda: str = "",
+                         mimetype: str = "application/pdf") -> str:
+        """Envia um arquivo e devolve o ID da mensagem criada."""
+        ...
+
     def baixar_midia_base64(self, msg: MensagemRecebida) -> str: ...
 
     def listar_contatos(self) -> list[tuple[str, str]]:

@@ -94,6 +94,8 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - fidelidade (🔒): "fidelidade de Uraí", "dizimistas recorrentes, sazonais e pontuais", "a Maria dizima?"
 - Escola Sabatina: "presença na ES por igreja", "o Pedro vem à ES?" (🔒), "quem devo reclassificar"
 - visitas e estudos: "visitei a família Silva hoje", "quem está sem visita em Sertaneja"
+- relatório em PDF: "relatório do distrito em PDF", "relatório de Sertaneja em PDF" (o arquivo chega no grupo;
+  só números agregados, pode encaminhar). No aplicativo: botão "Exportar PDF" no painel e na ficha da igreja
 - qualquer pergunta, por texto ou áudio
 
 Respostas com 🔒 são de uma pessoa só (a pedida), ficam fora do histórico enviado à IA e entram na auditoria.

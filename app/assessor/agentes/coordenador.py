@@ -15,6 +15,7 @@ from assessor.ia import custos, custos_whatsapp
 from assessor.ia.provedor import ProvedorIA
 from assessor.indicadores import leituras
 from assessor.pastoral import aniversarios, liderancas
+from assessor.relatorios import pedido as pedido_relatorio
 
 EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES, **pausas.EXECUTORES}
 
@@ -78,9 +79,9 @@ diário às 06:30, ler o PDF da agenda da ANP, anotar ganhos e gastos (texto ou 
 entrou e saiu no mês, anotar ideias e tarefas, mostrar os aniversariantes (com o cadastro dos membros do ACMS)
 e enviar a felicitação de aniversário a cada pessoa SÓ quando o pastor manda ("enviar 1"), responder perguntas
 sobre membros, cargos e igrejas (telefone, cargos, contagens, listas), registrar visitas feitas (com sigilo nos
-detalhes) e estudos bíblicos, dizer quem está há mais tempo sem visita e fazer o relatório pastoral do mês.
-O que você AINDA NÃO faz: enviar outras mensagens ou e-mails para outras pessoas, guardar outros documentos,
-relatório em PDF. Se perguntarem se você faz algo dessa lista ou que não está
+detalhes) e estudos bíblicos, dizer quem está há mais tempo sem visita, fazer o relatório pastoral do mês e gerar o relatório em PDF do
+distrito ou de uma igreja ("relatório do distrito em PDF", "relatório de Sertaneja em PDF").
+O que você AINDA NÃO faz: enviar outras mensagens ou e-mails para outras pessoas, guardar outros documentos. Se perguntarem se você faz algo dessa lista ou que não está
 em nenhuma das duas, diga com clareza que ainda não faz — nunca diga que faz algo que não está em "JÁ faz".
 
 Jeito de falar na "resposta":
@@ -114,7 +115,8 @@ AJUDA = (
     "🏠 *Acompanhamento pastoral*\n"
     "• \"visitei a irmã Keila hoje\" (detalhes sensíveis ficam com sigilo 🔒)\n"
     "• \"comecei estudo com o João, série Está Escrito\" / \"o João está na lição 5\"\n"
-    "• *meus estudos* / *visitas do mês* / *relatório do mês* / \"quem eu não visito há mais tempo?\"\n\n"
+    "• *meus estudos* / *visitas do mês* / *relatório do mês* / \"quem eu não visito há mais tempo?\"\n"
+    "• \"relatório do distrito em PDF\" / \"relatório de Sertaneja em PDF\" (arquivo para encaminhar)\n\n"
     "👥 *Membros*\n"
     "• \"telefone da Keila\" / \"anciãos de Sertaneja\" / \"diretor de jovens de Uraí\"\n"
     "• \"quantos frequentes em Uraí?\" / \"quem está a resgatar em Congonhas?\" / \"como estão as igrejas?\"\n\n"
@@ -280,6 +282,9 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
             return institucional.ignorar(ctx, t)
         if (r := _comando_automacao(comandos._sem_acento(t), ctx)) is not None:
             return r
+        # relatório em PDF ("relatório do distrito em PDF", "relatório de Uraí em PDF"): direto, sem IA
+        if (relatorio := pedido_relatorio.responder(texto, ctx)) is not None:
+            return relatorio
         # liderança ("anciãos da central", "quem são os diáconos", "liderança de Uraí"): direto, sem IA
         if (lideranca := liderancas.responder(ctx.s, texto)) is not None:
             return Resultado("pastoral", lideranca, "membros")

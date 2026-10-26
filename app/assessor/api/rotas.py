@@ -25,6 +25,7 @@ from assessor.indicadores.catalogo import CATALOGO
 from assessor.models import Igreja, SessaoApp, UsuarioApp
 from assessor.mordomia import fidelidade
 from assessor.pastoral import aniversarios, escola_sabatina
+from assessor.relatorios import pdf
 
 COOKIE = "pastorone_sessao"
 router = APIRouter(prefix="/api/v1", tags=["aplicativo"])
@@ -324,6 +325,26 @@ def financas_mes(_=Depends(restrito("app.financas")), s: Session = Depends(banco
 @router.get("/financas/ontem")
 def financas_ontem(_=Depends(restrito("app.financas")), s: Session = Depends(banco)) -> dict:
     return registro.dados_ontem(s, agora().date())
+
+
+# ---------------- relatórios em PDF (restritos: trazem a fidelidade por igreja) ----------------
+
+def _pdf(conteudo: bytes, nome: str) -> Response:
+    return Response(conteudo, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{nome}"'})
+
+
+@router.get("/relatorios/distrito.pdf")
+def relatorio_distrito(_=Depends(restrito("app.relatorio.distrito")), s: Session = Depends(banco)) -> Response:
+    d = pdf.dados_relatorio_distrito(s, agora().date())
+    return _pdf(pdf.pdf_distrito(d), pdf.nome_arquivo(d))
+
+
+@router.get("/relatorios/igreja/{igreja_id}.pdf")
+def relatorio_igreja(igreja_id: int, _=Depends(restrito("app.relatorio.igreja")),
+                     s: Session = Depends(banco)) -> Response:
+    d = pdf.dados_relatorio_igreja(s, _igreja(s, igreja_id), agora().date())
+    return _pdf(pdf.pdf_igreja(d), pdf.nome_arquivo(d))
 
 
 # ---------------- sistema ----------------

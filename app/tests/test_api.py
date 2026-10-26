@@ -223,3 +223,24 @@ def test_sessoes_podem_ser_todas_encerradas(fabrica, segredo):
     with fabrica() as s:
         acesso.login(s, "pastor", SENHA, codigo(segredo), datetime.now(FUSO))
         assert usuario.sair_de_tudo(s) == "1 sessões encerradas. Será preciso entrar de novo no aplicativo."
+
+
+def test_relatorio_em_pdf_e_restrito_e_fica_na_auditoria(cliente, segredo, fabrica):
+    assert cliente.get("/api/v1/relatorios/distrito.pdf").status_code == 401  # sem login
+    entrar(cliente, segredo)
+    r = cliente.get("/api/v1/relatorios/distrito.pdf")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF")
+    assert 'filename="relatorio-distrito-' in r.headers["content-disposition"]
+    with fabrica() as s:
+        sert = s.scalar(select(Igreja))
+    r = cliente.get(f"/api/v1/relatorios/igreja/{sert.id}.pdf")
+    assert r.status_code == 200 and 'filename="relatorio-sertaneja-' in r.headers["content-disposition"]
+    assert cliente.get("/api/v1/relatorios/igreja/999.pdf").status_code == 404
+    with fabrica() as s:
+        se = s.scalar(select(SessaoApp))
+        se.confirmado_em = datetime.now(FUSO) - timedelta(minutes=11)
+        s.commit()
+    assert cliente.get("/api/v1/relatorios/distrito.pdf").status_code == 403  # pede o código de novo
+    with fabrica() as s:
+        acoes = {l.acao for l in s.scalars(select(LogAuditoria))}
+    assert {"app.relatorio.distrito", "app.relatorio.igreja"} <= acoes

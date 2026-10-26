@@ -123,6 +123,7 @@ tr.clicavel:hover td { background: rgba(200, 162, 74, .08); }
 .c4 { fill: var(--barra4); background: var(--barra4); stroke: var(--barra4); }
 .controles { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
 .controles label { min-width: 220px; }
+.botao-pdf { margin-left: auto; }
 
 .dialogo { border: 1px solid var(--linha); border-radius: 14px; background: var(--cartao); color: var(--texto);
   max-width: 360px; width: calc(100% - 32px); }

@@ -44,6 +44,15 @@ def enviar(s: Session, canal: Canal, chat_id: str, texto: str) -> None:
     s.commit()
 
 
+def enviar_documento(s: Session, canal: Canal, chat_id: str, conteudo: bytes, nome_arquivo: str,
+                     legenda: str) -> None:
+    """Arquivo do assessor no grupo. A legenda leva o 🤖 e o ID fica gravado: o eco não vira "documento recebido"."""
+    corpo = f"{PREFIXO_ROBO} {legenda}"
+    wa_id = canal.enviar_documento(chat_id, conteudo, nome_arquivo, corpo) or f"saida-{uuid.uuid4()}"
+    s.add(Mensagem(wa_id=wa_id, direcao="saida", tipo="documento", texto=f"{corpo} [{nome_arquivo}]"))
+    s.commit()
+
+
 def historico_recente(s: Session, antes_de_id: int, limite: int = 6) -> list[tuple[str, str]]:
     """Últimas mensagens do grupo antes da atual, mais antiga primeiro (contexto para a IA)."""
     msgs = list(s.scalars(select(Mensagem).where(Mensagem.id < antes_de_id).order_by(Mensagem.id.desc())
@@ -116,7 +125,9 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
                            avisar=lambda aviso: enviar(s, canal, msg.chat_id, aviso),
                            planilha=planilha_factory(s) if planilha_factory else None,
                            mensagem_id=registro.id, origem="audio" if msg.tipo == "audio" else "texto",
-                           historico=historico_recente(s, registro.id), canal=canal)
+                           historico=historico_recente(s, registro.id), canal=canal,
+                           enviar_arquivo=lambda conteudo, nome, legenda: enviar_documento(
+                               s, canal, msg.chat_id, conteudo, nome, legenda))
             res = coordenar(texto, ia, ctx)
             resposta, intencao = res.resposta, res.intencao
         enviar(s, canal, msg.chat_id, resposta)

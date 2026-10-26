@@ -140,10 +140,20 @@ Meses (`MESES`, `mes_extenso`, `mes_curto`), porcentagem (`pct`), normalização
 | registro, financas | Registros e finanças pessoais (`registro.py`, planilha Google) | ✅ |
 | pastoral, indicadores | Membros, igrejas, indicadores, fidelidade e ES (`membros.py`) | ✅ |
 | acompanhamento | Visitas e estudos bíblicos, detalhe sigiloso cifrado (`acompanhamento.py`) | ✅ |
+| relatorio_pdf | Relatório em PDF do distrito e por igreja (`relatorios/pedido.py`, `relatorios/pdf.py`) | ✅ |
 | pesquisa, comunicacao, outros | ainda não construídos | responde com o estado real |
 
 Um agente ainda não construído responde com o estado real, sem simular dados. A IA só entende o pedido e escolhe
 entre valores do banco; as consultas são feitas pelo código, só leitura.
+
+## Relatórios em PDF (etapa F)
+
+`relatorios/pdf.py` monta o PDF (fpdf2, A4) com os mesmos `dados_*` do WhatsApp e do app: distrito (resumo,
+tabela por igreja, pontos de atenção, 7Mount, fidelidade por categoria, presença na ES, acompanhamento) e igreja.
+Só números agregados, nunca nomes de pessoas ou valores; fonte e data no rodapé de cada página. Pedido no grupo
+sem IA (`relatorios/pedido.py`: precisa citar "relatório" e "PDF"; igreja por nome ou apelido), enviado por
+`processamento.enviar_documento` (Evolution `sendMedia`). No app: `GET /api/v1/relatorios/distrito.pdf` e
+`/relatorios/igreja/{id}.pdf`, restritos (trazem a fidelidade por igreja) e auditados.
 
 ## Regras de segurança aplicadas por desenho
 

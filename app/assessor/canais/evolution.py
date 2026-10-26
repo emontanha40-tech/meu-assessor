@@ -1,3 +1,5 @@
+import base64
+
 import httpx
 
 from assessor.canais.base import MensagemRecebida
@@ -39,6 +41,16 @@ class EvolutionCanal:
     def enviar_texto(self, chat_id: str, texto: str) -> str:
         r = httpx.post(f"{self.url}/message/sendText/{self.instancia}", headers=self._headers,
                        json={"number": chat_id, "text": texto}, timeout=30)
+        r.raise_for_status()
+        return (r.json().get("key") or {}).get("id", "")
+
+    def enviar_documento(self, chat_id: str, conteudo: bytes, nome_arquivo: str, legenda: str = "",
+                         mimetype: str = "application/pdf") -> str:
+        """Envia um arquivo (ex.: relatório em PDF) e devolve o ID da mensagem criada."""
+        r = httpx.post(f"{self.url}/message/sendMedia/{self.instancia}", headers=self._headers, timeout=60,
+                       json={"number": chat_id, "mediatype": "document", "mimetype": mimetype,
+                             "media": base64.b64encode(conteudo).decode(), "fileName": nome_arquivo,
+                             "caption": legenda})
         r.raise_for_status()
         return (r.json().get("key") or {}).get("id", "")
 

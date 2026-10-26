@@ -28,6 +28,39 @@ async function api(caminho, opcoes = {}) {
   return r.json();
 }
 
+// Relatório em PDF (dado restrito: pede o código se preciso). O arquivo é baixado; nada fica guardado no app.
+const botaoPdf = (caminho) => `<button class="botao-claro botao-pdf" data-pdf="${esc(caminho)}">📄 Exportar PDF</button>`;
+
+async function baixarPdf(botao) {
+  const caminho = botao.dataset.pdf;
+  botao.disabled = true;
+  botao.textContent = "Gerando…";
+  try {
+    let r = await fetch(`/api/v1${caminho}`, { credentials: "same-origin" });
+    if (r.status === 403 && await pedirCodigo()) r = await fetch(`/api/v1${caminho}`, { credentials: "same-origin" });
+    if (r.status === 401) throw new PrecisaEntrar();
+    if (!r.ok) throw new Error(r.status === 403 ? "Dado restrito: confirme o código de 6 dígitos." : `Erro ${r.status}`);
+    const nome = (r.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "relatorio.pdf";
+    const url = URL.createObjectURL(await r.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: nome });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    if (e instanceof PrecisaEntrar) { mostrarLogin(); return; }
+    alert(e.message);
+  } finally {
+    botao.disabled = false;
+    botao.textContent = "📄 Exportar PDF";
+  }
+}
+
+document.addEventListener("click", (ev) => {
+  const botao = ev.target.closest?.("[data-pdf]");
+  if (botao) baixarPdf(botao);
+});
+
 function pedirCodigo() {
   const dlg = $("#dlg-codigo"), form = $("#form-codigo");
   form.reset();
@@ -106,7 +139,7 @@ async function telaPainel() {
   const aniversariantesHoje = [...hoje.propostas, ...hoje.sem_celular, ...hoje.sem_whatsapp];
   const alertas = d.igrejas.filter((i) => i.comunhao === 0 || i.presenca_es === 0)
     .map((i) => `<p class="alerta">⚠️ ${esc(i.nome)}: comunhão ou presença na Escola Sabatina em 0% — provável chamada não lançada.</p>`).join("");
-  $("#conteudo").innerHTML = `<div><h1>Painel do distrito</h1></div>
+  $("#conteudo").innerHTML = `<div class="controles"><h1>Painel do distrito</h1>${botaoPdf("/relatorios/distrito.pdf")}</div>
     <div class="grade">
       ${kpi("Membros (ACMS)", n(c.membros), c.membros ? `${freq ?? 0} frequentes (${pctInt(freq ?? 0, c.membros)})` : "")}
       ${kpi("7Mount C1S1", d.c1s1_geral ? `${esc(d.c1s1_geral.pontos)} pts` : SEM, d.c1s1_geral?.monte || "")}
@@ -169,7 +202,7 @@ async function telaFicha(id) {
   }).join("");
   const es = d.escola_sabatina;
   $("#conteudo").innerHTML = `<div class="controles"><button class="botao-claro" id="voltar">← Distrito</button>
-      <h1>⛪ ${esc(d.igreja.nome)}</h1></div>
+      <h1>⛪ ${esc(d.igreja.nome)}</h1>${botaoPdf(`/relatorios/igreja/${Number(id)}.pdf`)}</div>
     <div class="grade">
       ${kpi("Membros (ACMS)", n(c.membros), c.membros ? `${cl.frequentes ?? 0} frequentes · ${cl.nao_frequentes ?? 0} não frequentes · ${cl.a_resgatar ?? 0} a resgatar · ${cl.a_transferir ?? 0} a transferir` : "")}
       ${kpi("7Mount C1S1", g ? `${esc(g.pontos)} pts` : SEM, g ? `${g.monte || ""}${g.variacao_mes != null ? ` (${g.variacao_mes > 0 ? "+" : ""}${g.variacao_mes} no mês)` : ""}` : "fora da tabela do boletim")}
