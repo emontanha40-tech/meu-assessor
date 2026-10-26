@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pastor One</title>
+  <meta name="description" content="Pastor One — gestão pastoral com os dados do Meu Assessor">
+  <meta name="theme-color" content="#1F2A44">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icone.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="estilo.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="faixa-demo" class="faixa-demo" hidden>DADOS DE TESTE — tudo nesta tela é fictício</div>
+
+  <main id="tela-login" class="login" hidden>
+    <form id="form-login" class="cartao login-cartao" autocomplete="on">
+      <div class="marca"><img src="icone.svg" alt="" width="40" height="40"><span>Pastor One</span></div>
+      <p class="sub">Entre com a sua senha e o código de 6 dígitos do autenticador do celular.</p>
+      <label>Usuário<input name="usuario" autocomplete="username" required></label>
+      <label>Senha<input name="senha" type="password" autocomplete="current-password" required></label>
+      <label>Código de 6 dígitos<input name="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}"
+             maxlength="6" required></label>
+      <button type="submit" class="botao">Entrar</button>
+      <p id="erro-login" class="erro" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <nav id="menu" class="menu" aria-label="Menu principal">
+      <div class="marca menu-marca"><img src="icone.svg" alt="" width="28" height="28"><span>Pastor One</span></div>
+      <a href="#/painel" data-tela="painel"><span class="ic" aria-hidden="true">▣</span><span>Painel</span></a>
+      <a href="#/igrejas" data-tela="igrejas"><span class="ic" aria-hidden="true">⛪</span><span>Igrejas</span></a>
+      <a href="#/membros" data-tela="membros"><span class="ic" aria-hidden="true">👥</span><span>Membros</span></a>
+      <a href="#/aniversarios" data-tela="aniversarios"><span class="ic" aria-hidden="true">🎂</span><span>Aniversários</span></a>
+      <a href="#/visitas" data-tela="visitas"><span class="ic" aria-hidden="true">🏠</span><span>Visitas</span></a>
+      <a href="#/agenda" data-tela="agenda"><span class="ic" aria-hidden="true">📅</span><span>Agenda</span></a>
+      <div class="menu-restrito">
+        <a href="#/financas" data-tela="financas" data-restrito hidden><span class="ic" aria-hidden="true">💵</span><span>Finanças</span></a>
+        <a href="#/fidelidade" data-tela="fidelidade" data-restrito hidden><span class="ic" aria-hidden="true">🔒</span><span>Fidelidade</span></a>
+        <button id="liberar" class="menu-liberar" type="button">🔒 Liberar dados restritos</button>
+      </div>
+    </nav>
+    <div class="coluna">
+      <header class="topo">
+        <button id="abrir-menu" class="botao-claro abrir-menu" type="button" aria-controls="menu" aria-expanded="false">☰ Menu</button>
+        <label class="seletor">Igreja
+          <select id="sel-igreja"><option value="">Distrito (todas)</option></select>
+        </label>
+        <span id="periodo" class="periodo"></span>
+        <span class="espaco"></span>
+        <span id="usuario" class="usuario"></span>
+        <button id="sair" class="botao-claro" type="button">Sair</button>
+      </header>
+      <section id="conteudo" class="conteudo" aria-live="polite"></section>
+      <footer id="fontes" class="fontes"></footer>
+    </div>
+  </div>
+
+  <dialog id="dlg-codigo" class="dialogo">
+    <form id="form-codigo" method="dialog">
+      <h2>Dado restrito 🔒</h2>
+      <p>Para ver finanças, fidelidade e dados individuais, confirme o código de 6 dígitos do autenticador.
+        Fica liberado por 10 minutos.</p>
+      <label>Código<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+      <p id="erro-codigo" class="erro" role="alert"></p>
+      <div class="acoes"><button value="cancelar" formnovalidate class="botao-claro">Cancelar</button>
+        <button value="ok" class="botao">Confirmar</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

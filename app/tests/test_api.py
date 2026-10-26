@@ -107,7 +107,7 @@ def test_login_cookie_seguro_e_sair(cliente, segredo, fabrica):
     assert r.status_code == 200
     cookie = r.headers["set-cookie"].lower()
     assert "httponly" in cookie and "samesite=strict" in cookie and "path=/api" in cookie
-    assert cliente.get("/api/v1/eu").json() == {"usuario": "pastor", "restrito_liberado": True}
+    assert cliente.get("/api/v1/eu").json() == {"usuario": "pastor", "restrito_liberado": True, "demo": False}
     with fabrica() as s:
         token_guardado = s.scalar(select(SessaoApp.token_hash))
     assert rotas.COOKIE not in token_guardado and len(token_guardado) == 64  # só o hash do token

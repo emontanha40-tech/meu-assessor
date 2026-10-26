@@ -107,6 +107,29 @@ services:
     volumes:
       - ./app:/app  # código editado no PC vale sem rebuild (reinicie); inclui app/dados (importações e cópias, fora do Git)
 
+  # Demonstração do Pastor One: mesma aplicação, banco SEPARADO (pastorone_demo) com dados fictícios.
+  # Sem agendador e sem WhatsApp (MODO_DEMO). Só liga quando pedido:
+  #   docker compose --profile demo up -d app_demo   →   http://127.0.0.1:8001/app/
+  app_demo:
+    build: ./app
+    profiles: ["demo"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8000"  # só este computador
+    environment:
+      DATABASE_URL: postgresql+psycopg://assessor:${POSTGRES_PASSWORD}@postgres:5432/pastorone_demo
+      ORIGEM_ACESSO_URL: postgresql+psycopg://assessor:${POSTGRES_PASSWORD}@postgres:5432/assessor  # só para copiar o login
+      MODO_DEMO: "true"
+      SECRET_KEY: ${SECRET_KEY}
+      DADOS_DIR: /app/dados/demo
+      PASTOR_NOME: ${PASTOR_NOME:-}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./app:/app
+
   # Cópia de segurança diária do banco do assessor em app/dados/backups (fora do Git).
   # Confere de hora em hora; faz uma cópia por dia e guarda 30 dias. Cópias manuais (outro nome) não são apagadas.
   backup:

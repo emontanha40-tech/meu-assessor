@@ -320,5 +320,17 @@ def dados_indicador(s: Session, codigo: str, igreja: Igreja | None) -> dict:
     return d
 
 
+def dados_historico(s: Session, codigo: str, igreja: Igreja | None) -> dict:
+    """Um indicador mês a mês (cada boletim que o tem), para o gráfico de evolução. Só os meses gravados."""
+    q = select(IndicadorValor).filter_by(indicador=codigo, fonte="oficial").order_by(IndicadorValor.periodo)
+    q = q.filter_by(escopo="igreja", igreja_id=igreja.id) if igreja else q.filter_by(escopo="distrito", igreja="")
+    series: dict[str, list[dict]] = {}
+    for v in s.scalars(q):
+        if v.valor is not None:
+            series.setdefault(v.boletim, []).append({"periodo": v.periodo, "valor": v.valor, "pontos": v.pontos})
+    return {"codigo": codigo, "nome": nomes_indicadores().get(codigo), "igreja": igreja.nome if igreja else None,
+            "series": [{"boletim": b, "pontos": p} for b, p in series.items()]}
+
+
 def consultar_indicador(s: Session, codigo: str, igreja: Igreja | None) -> str:
     return painel_whatsapp.indicador(dados_indicador(s, codigo, igreja))

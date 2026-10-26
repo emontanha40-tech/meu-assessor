@@ -1,0 +1,441 @@
+// Pastor One — telas (Fase 2). Só lê a API /api/v1, os mesmos dados do Meu Assessor; não altera nada.
+// Regras: dado vazio aparece como "Sem dados" (nunca zero inventado); cada tela mostra a fonte e a data;
+// nada de senha, código ou dado pessoal no console; todo texto vindo dos dados passa por esc().
+import { barras, empilhadas, esc, linhas, pct } from "./graficos.js";
+
+const $ = (s) => document.querySelector(s);
+const MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
+  "novembro", "dezembro"];
+const ROTULO_BOLETIM = { c1s1: "C1S1", bim: "Integrados" };
+const SEM = `<span class="sem-dados">Sem dados</span>`;
+const estado = { eu: null, igrejas: [], igreja: "", catalogo: null };
+
+// ---------------- API ----------------
+class PrecisaEntrar extends Error {}
+
+async function api(caminho, opcoes = {}) {
+  const r = await fetch(`/api/v1${caminho}`, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opcoes });
+  if (r.status === 401 && caminho !== "/entrar") throw new PrecisaEntrar();
+  if (r.status === 403) {
+    const corpo = await r.json().catch(() => ({}));
+    if (corpo.detail?.precisa_confirmar && await pedirCodigo()) return api(caminho, opcoes);
+    throw new Error("Dado restrito: confirme o código de 6 dígitos para ver.");
+  }
+  if (!r.ok) {
+    const corpo = await r.json().catch(() => ({}));
+    throw new Error(typeof corpo.detail === "string" ? corpo.detail : `Erro ${r.status}`);
+  }
+  return r.json();
+}
+
+function pedirCodigo() {
+  const dlg = $("#dlg-codigo"), form = $("#form-codigo");
+  form.reset();
+  $("#erro-codigo").textContent = "";
+  dlg.showModal();
+  return new Promise((ok) => {
+    form.onsubmit = async (ev) => {
+      if (ev.submitter?.value !== "ok") { dlg.close(); ok(false); return; }
+      ev.preventDefault();
+      const r = await fetch("/api/v1/confirmar", { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codigo: form.codigo.value }) });
+      form.codigo.value = "";
+      if (r.ok) { dlg.close(); await atualizarRestrito(true); ok(true); } else { $("#erro-codigo").textContent = "Código não confere."; }
+    };
+  });
+}
+
+// ---------------- formatos ----------------
+const mesCurto = (p) => (p ? `${MESES[+p.slice(5, 7) - 1].slice(0, 3)}/${p.slice(0, 4)}` : "");
+const dataBR = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "");
+const diaMes = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
+const hora = (iso) => iso.slice(11, 16);
+const pctInt = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "Sem dados");
+const valorPct = (v) => (v == null ? SEM : esc(pct(v)));
+const classeMeta = (v) => (v == null ? "" : v >= 50 ? "bom" : v >= 30 ? "medio" : "baixo");
+const reais = (v) => (v == null ? "Sem dados" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
+const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+const nomeDia = (iso) => { const d = new Date(`${iso}T12:00:00`); return `${DIAS[d.getDay()]}, ${diaMes(iso)}`; };
+
+function selo(boletim) { return `<span class="selo oficial" title="Número oficial do Power BI">${esc(ROTULO_BOLETIM[boletim] || boletim)}</span>`; }
+function fonte(texto) { return `<p class="vazio">Fonte: ${esc(texto)}</p>`; }
+
+function rodape(ref) {
+  if (!ref) return "";
+  const pbi = (ref.powerbi || []).map((b) => `${ROTULO_BOLETIM[b.boletim]} ${mesCurto(b.periodo)}${b.atualizado ? ` (atualizado ${dataBR(b.atualizado)})` : ""}`);
+  $("#periodo").textContent = ref.powerbi?.length ? `Power BI: ${mesCurto(ref.powerbi[0].periodo)}` : "";
+  return `Fontes: ${ref.acms ? `cadastro do ACMS de ${dataBR(ref.acms)}` : "cadastro do ACMS (data não registrada)"}${pbi.length ? ` · Power BI ${pbi.join(", ")}` : ""}`;
+}
+
+function kpi(rotulo, valorHtml, det = "") {
+  return `<div class="cartao kpi"><div class="rotulo">${esc(rotulo)}</div><div class="valor">${valorHtml}</div>${det ? `<div class="det">${esc(det)}</div>` : ""}</div>`;
+}
+const n = (v) => (v == null ? SEM : esc(v));
+
+function categorias(f) {
+  if (!f || !f.total) return null;
+  return [{ valor: f.recorrentes, classe: "c1", nome: "recorrentes" }, { valor: f.sazonais, classe: "c2", nome: "sazonais" },
+    { valor: f.pontuais, classe: "c3", nome: "pontuais" }, { valor: f.nenhum, classe: "c4", nome: "sem registro" }];
+}
+const LEGENDA_FIDELIDADE = `<div class="legenda"><span><i class="c1"></i>recorrentes (8–12 meses)</span>
+  <span><i class="c2"></i>sazonais (4–7)</span><span><i class="c3"></i>pontuais (1–3)</span><span><i class="c4"></i>sem registro</span></div>`;
+const qIgreja = (prefixo = "?") => (estado.igreja ? `${prefixo}igreja_id=${estado.igreja}` : "");
+
+function listaAniversarios(lista, hojeIso) {
+  if (!lista.length) return `<p class="vazio">Ninguém nesse período.</p>`;
+  return `<table><tbody>${lista.map((a) => `<tr><td>${a.data === hojeIso ? "<strong>hoje</strong>" : esc(diaMes(a.data))}</td>
+    <td>${esc(a.nome)}</td><td class="vazio">${esc(a.igreja)}</td><td class="n">${a.idade} anos</td></tr>`).join("")}</tbody></table>`;
+}
+
+function listaSemVisita(d, limite = 10) {
+  if (!d.pessoas.length) return `<p class="vazio">Sem dados.</p>`;
+  return `<table><tbody>${d.pessoas.slice(0, limite).map((p) => `<tr><td>${esc(p.nome)}</td>
+    ${d.por_igreja ? `<td class="vazio">${esc(p.igreja)}</td>` : ""}
+    <td>${p.ultima ? `última ${esc(dataBR(p.ultima))} (${p.dias} dias)` : `<span class="vazio">sem visita registrada</span>`}</td>
+    <td class="vazio">${esc(p.situacao)}</td></tr>`).join("")}</tbody></table>
+    ${d.ha_visitas ? "" : `<p class="vazio">Ainda não há visitas registradas: a contagem começa quando você contar as visitas no grupo.</p>`}`;
+}
+
+// ---------------- telas ----------------
+async function telaPainel() {
+  if (estado.igreja) return telaFicha(estado.igreja);
+  const [d, hoje, prox, sv] = await Promise.all([api("/distrito"), api("/aniversarios/hoje"),
+    api("/aniversarios/proximos?dias=7"), api("/sem-visita")]);
+  const c = d.cadastro, fd = d.fidelidade?.dizimo;
+  const freq = c.classes?.frequentes;
+  const aniversariantesHoje = [...hoje.propostas, ...hoje.sem_celular, ...hoje.sem_whatsapp];
+  const alertas = d.igrejas.filter((i) => i.comunhao === 0 || i.presenca_es === 0)
+    .map((i) => `<p class="alerta">⚠️ ${esc(i.nome)}: comunhão ou presença na Escola Sabatina em 0% — provável chamada não lançada.</p>`).join("");
+  $("#conteudo").innerHTML = `<div><h1>Painel do distrito</h1></div>
+    <div class="grade">
+      ${kpi("Membros (ACMS)", n(c.membros), c.membros ? `${freq ?? 0} frequentes (${pctInt(freq ?? 0, c.membros)})` : "")}
+      ${kpi("7Mount C1S1", d.c1s1_geral ? `${esc(d.c1s1_geral.pontos)} pts` : SEM, d.c1s1_geral?.monte || "")}
+      ${kpi("Integrados na Missão", d.bim_geral?.pontos != null ? `${esc(d.bim_geral.pontos)} pts` : SEM, d.bim_geral?.monte || "")}
+      ${kpi("Dízimo regular (4+ meses)", fd?.total ? esc(pctInt(fd.regulares, fd.total)) : SEM, fd?.total ? `${fd.recorrentes} recorrentes · ${fd.sazonais} sazonais` : "")}
+      ${kpi("Aniversariantes hoje", esc(aniversariantesHoje.length), hoje.pendentes ? `${hoje.pendentes} felicitações esperando você no grupo` : "")}
+    </div>
+    ${alertas}
+    <div><h2>Igrejas</h2><div class="lista-igrejas">${d.igrejas.map((i) => `
+      <button class="cartao" data-igreja="${i.id}"><h2>⛪ ${esc(i.nome)}</h2>
+        <div class="num">${i.membros} membros · ${esc(pctInt(i.frequentes, i.membros))} frequentes</div>
+        <div class="vazio">${i.no_c1s1 ? `C1S1 ${esc(i.c1s1_pontos)} pts` : "fora da tabela do C1S1"} · dizimistas ${i.dizimistas == null ? "sem dados" : esc(pct(i.dizimistas))}
+          · presença ES ${i.presenca_es == null ? "sem dados" : esc(pct(i.presenca_es))}</div>
+      </button>`).join("")}</div></div>
+    <div class="grade-2">
+      <div class="cartao"><h2>🎂 Aniversariantes — próximos 7 dias</h2>${listaAniversarios(prox.aniversariantes, prox.hoje)}
+        ${fonte("cadastro do ACMS (datas de nascimento)")}</div>
+      <div class="cartao"><h2>🏠 Membros sem visita há mais tempo</h2>${listaSemVisita(sv, 8)}
+        ${fonte("visitas que você registrou no grupo")}</div>
+    </div>`;
+  $("#conteudo").querySelectorAll("button[data-igreja]").forEach((b) => b.addEventListener("click", () => escolherIgreja(b.dataset.igreja)));
+  return d.referencias;
+}
+
+async function telaIgrejas() {
+  if (estado.igreja) return telaFicha(estado.igreja);
+  const d = await api("/distrito");
+  const linhasTab = d.igrejas.map((i) => `<tr class="clicavel" data-igreja="${i.id}" tabindex="0">
+      <td>${esc(i.nome)}</td><td class="n">${i.membros}</td><td class="n">${esc(pctInt(i.frequentes, i.membros))}</td>
+      <td class="n">${i.no_c1s1 ? esc(i.c1s1_pontos) : SEM}</td><td class="n ${classeMeta(i.dizimistas)}">${valorPct(i.dizimistas)}</td>
+      <td class="n ${classeMeta(i.comunhao)}">${valorPct(i.comunhao)}</td><td class="n ${classeMeta(i.presenca_es)}">${valorPct(i.presenca_es)}</td>
+      <td class="n">${i.dizimo_total ? esc(pctInt(i.dizimo_regulares, i.dizimo_total)) : SEM}</td></tr>`).join("");
+  $("#conteudo").innerHTML = `<h1>Igrejas</h1>
+    <div class="cartao"><div class="tabela-rolagem"><table>
+      <thead><tr><th>Igreja</th><th class="n">Membros</th><th class="n">Frequentes</th><th class="n">C1S1</th>
+        <th class="n">Dizimistas</th><th class="n">Comunhão</th><th class="n">Presença ES</th><th class="n">Dízimo regular</th></tr></thead>
+      <tbody>${linhasTab}</tbody></table></div>
+      <p class="vazio">Toque numa igreja para ver a ficha. Cores: verde 50%+, âmbar 30–49%, vermelho abaixo de 30%.</p></div>
+    <div class="grade-2">
+      <div class="cartao"><h2>Dizimistas no mês</h2>${barras(d.igrejas.map((i) => ({ rotulo: i.nome, valor: i.dizimistas, texto: i.dizimistas == null ? "Sem dados" : undefined })))}</div>
+      <div class="cartao"><h2>Presença na Escola Sabatina</h2>${barras(d.igrejas.map((i) => ({ rotulo: i.nome, valor: i.presenca_es, classe: "c2", texto: i.presenca_es == null ? "Sem dados" : undefined })))}</div>
+    </div>`;
+  $("#conteudo").querySelectorAll("tr[data-igreja]").forEach((tr) => {
+    const abrir = () => escolherIgreja(tr.dataset.igreja);
+    tr.addEventListener("click", abrir);
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") abrir(); });
+  });
+  return d.referencias;
+}
+
+async function telaFicha(id) {
+  const d = await api(`/igrejas/${id}`);
+  const c = d.cadastro, cl = c.classes || {};
+  const g = d.c1s1?.geral, b = d.bim?.geral;
+  const indic = d.indicadores.map((i) => {
+    const f = i.fontes[0];
+    const outras = i.fontes.slice(1).map((o) => `${esc(pct(o.valor))} ${esc(o.definicao || "")} ${selo(o.boletim)}`).join(" · ");
+    return `<tr><td>${esc(i.nome)}</td><td class="n ${classeMeta(f.valor)}">${valorPct(f.valor)}</td>
+      <td class="n">${f.pessoas ?? ""}</td><td class="n">${f.pontos ?? ""}</td><td>${selo(f.boletim)}${f.definicao ? ` <span class="vazio">${esc(f.definicao)}</span>` : ""}${outras ? `<br><span class="vazio">${outras}</span>` : ""}</td></tr>`;
+  }).join("");
+  const es = d.escola_sabatina;
+  $("#conteudo").innerHTML = `<div class="controles"><button class="botao-claro" id="voltar">← Distrito</button>
+      <h1>⛪ ${esc(d.igreja.nome)}</h1></div>
+    <div class="grade">
+      ${kpi("Membros (ACMS)", n(c.membros), c.membros ? `${cl.frequentes ?? 0} frequentes · ${cl.nao_frequentes ?? 0} não frequentes · ${cl.a_resgatar ?? 0} a resgatar · ${cl.a_transferir ?? 0} a transferir` : "")}
+      ${kpi("7Mount C1S1", g ? `${esc(g.pontos)} pts` : SEM, g ? `${g.monte || ""}${g.variacao_mes != null ? ` (${g.variacao_mes > 0 ? "+" : ""}${g.variacao_mes} no mês)` : ""}` : "fora da tabela do boletim")}
+      ${kpi("Integrados", b?.pontos != null ? `${esc(b.pontos)} pts` : b?.nivel != null ? `nível ${esc(b.nivel)}` : SEM, b?.monte || "")}
+      ${kpi("Novas gerações / batismos", c.membros ? `${c.novas_geracoes} / ${c.batizados_12m}` : SEM, "10 a 30 anos · batizados em 12 meses")}
+    </div>
+    ${d.cruzamentos.map((x) => `<p class="alerta">${x.tipo === "frequentes_sem_engajar"
+      ? `🔎 ${x.frequentes} frequentes no ACMS e ${x.engajados} engajados no Power BI: cerca de ${x.falta} frequentes ainda não dizimaram 4 vezes em 12 meses.`
+      : `⚠️ ${x.indicador === "comunhao" ? "Comunhão" : "Missão"} em 0% com ${x.frequentes} frequentes: provável chamada da Escola Sabatina não lançada.`}</p>`).join("")}
+    <div class="cartao"><h2>Indicadores (Power BI)</h2>
+      <p class="vazio">O que se repete nos dois boletins vale o mais atualizado${d.mais_atualizado ? `: ${ROTULO_BOLETIM[d.mais_atualizado.boletim]}` : ""}.</p>
+      <div class="tabela-rolagem"><table><thead><tr><th>Indicador</th><th class="n">Valor</th><th class="n">Pessoas</th><th class="n">Pontos</th><th>Fonte</th></tr></thead>
+      <tbody>${indic || `<tr><td colspan="5" class="vazio">Sem dados: esta igreja ainda não aparece nos boletins.</td></tr>`}</tbody></table></div>
+      ${d.c1s1?.mais_pontos_a_ganhar?.length ? `<p>🎯 Mais pontos a ganhar (C1S1): ${d.c1s1.mais_pontos_a_ganhar.map((f) => `${esc(f.nome)} (${f.pontos})`).join(", ")}</p>` : ""}
+    </div>
+    <div class="grade-2">
+      <div class="cartao"><h2>Escola Sabatina</h2>${es
+        ? `<p class="num">${es.matriculados} matriculados · ${es.vieram} vieram ao menos uma vez · ${es.todos_sabados} todos os sábados · ${es.com_licao} com lição · ${es.discipulando} discipulando</p>${fonte(`Minha ES, ${mesCurto(es.periodo)}`)}`
+        : `<p class="vazio">Sem dados da lista do Minha ES para esta igreja.</p>`}</div>
+      <div class="cartao"><h2>Acompanhamento</h2>
+        <p class="num">${d.acompanhamento.visitas_mes} visitas no mês · ${d.acompanhamento.estudos_ativos} estudos ativos · ${d.acompanhamento.sem_visita_90d} membros sem visita há 90 dias</p>
+        ${fonte("o que você registrou no grupo")}</div>
+    </div>`;
+  $("#voltar").addEventListener("click", () => escolherIgreja(""));
+  return d.referencias;
+}
+
+async function telaMembros() {
+  const [cont, lista] = await Promise.all([api(`/membros/contagem${qIgreja()}`), api(`/membros${qIgreja()}`)]);
+  const busca = sessionStorage.getItem("busca_membro") || "";
+  $("#conteudo").innerHTML = `<h1>Membros${estado.igreja ? ` — ${esc(nomeIgreja(estado.igreja))}` : ""}</h1>
+    <div class="grade">${kpi("Membros", n(cont.total), cont.descricao)}</div>
+    <div class="grade-2">
+      <div class="cartao"><h2>Por classificação (ACMS)</h2>${cont.por_classificacao.length
+        ? barras(cont.por_classificacao.map((p) => ({ rotulo: p.classificacao, valor: p.total, texto: String(p.total) })), { max: Math.max(...cont.por_classificacao.map((p) => p.total)) })
+        : `<p class="vazio">Sem dados.</p>`}</div>
+      <div class="cartao"><h2>Procurar uma pessoa</h2>
+        <form id="form-busca" class="controles"><label>Nome<input name="nome" value="${esc(busca)}" autocomplete="off"></label>
+          <button class="botao">Procurar</button></form><div id="ficha-pessoa"></div></div>
+    </div>
+    <div class="cartao"><h2>Lista (${lista.pessoas.length})</h2>
+      <label>Filtrar pelo nome<input id="filtro" autocomplete="off"></label>
+      <div class="tabela-rolagem"><table><tbody id="corpo-lista"></tbody></table></div></div>`;
+  const desenhar = (filtro) => {
+    const f = filtro.trim().toLowerCase();
+    const pessoas = lista.pessoas.filter((p) => !f || p.nome.toLowerCase().includes(f));
+    $("#corpo-lista").innerHTML = pessoas.length ? pessoas.map((p) => `<tr><td>${esc(p.nome)}</td>${lista.por_igreja ? `<td class="vazio">${esc(p.igreja)}</td>` : ""}</tr>`).join("")
+      : `<tr><td class="vazio">Ninguém com esse nome.</td></tr>`;
+  };
+  desenhar("");
+  $("#filtro").addEventListener("input", (e) => desenhar(e.target.value));
+  $("#form-busca").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const nome = ev.target.nome.value.trim();
+    if (!nome) return;
+    sessionStorage.setItem("busca_membro", nome);
+    const d = await api(`/membros/pessoa?nome=${encodeURIComponent(nome)}`);
+    $("#ficha-pessoa").innerHTML = fichaPessoa(d);
+  });
+}
+
+function fichaPessoa(d) {
+  if (!d.achados) return `<p class="vazio">Não achei ninguém com esse nome.</p>`;
+  if (!d.pessoa) {
+    return d.opcoes.length ? `<p>Achei ${d.achados} pessoas. Qual delas?</p><ul>${d.opcoes.map((o) => `<li>${esc(o.nome)} <span class="vazio">(${esc(o.igreja)})</span></li>`).join("")}</ul>`
+      : `<p class="vazio">Achei ${d.achados} pessoas. Digite também o sobrenome.</p>`;
+  }
+  const p = d.pessoa;
+  return `<div class="fichinha"><strong>${esc(p.nome)}</strong><span class="vazio">${esc(p.igreja)} · ${esc(p.situacao || "sem classificação")}</span>
+    <span>Nascimento: ${p.nascimento ? `${esc(dataBR(p.nascimento))} (${p.idade} anos)` : "Sem dados"}</span>
+    <span>Batismo: ${p.batismo ? esc(dataBR(p.batismo)) : "Sem dados"}</span>
+    <span>WhatsApp: ${p.whatsapp ? esc(p.whatsapp) : p.telefones_acms ? `${esc(p.telefones_acms)} (sem WhatsApp confirmado)` : "Sem dados"}</span>
+    ${p.cargos.length ? `<span>Cargos: ${p.cargos.map((c) => `${esc(c.cargo)} – ${esc(c.departamento)}`).join("; ")}</span>` : ""}
+    ${fonte("cadastro do ACMS")}</div>`;
+}
+
+async function telaAniversarios() {
+  const mes = new Date().getMonth() + 1;
+  const [hoje, prox, doMes] = await Promise.all([api("/aniversarios/hoje"), api("/aniversarios/proximos?dias=30"),
+    api(`/aniversarios/mes/${mes}${qIgreja()}`)]);
+  const situacao = { proposto: "esperando você no grupo", enviado: "✅ enviada", pulado: "⏭️ pulada", erro: "⚠️ não foi", escolher: "escolher o contato no grupo" };
+  const doDia = [...hoje.propostas.map((p) => `<tr><td>${esc(p.nome)}</td><td class="vazio">${esc(p.igreja)}</td><td class="n">${p.idade} anos</td><td>${esc(situacao[p.status] || p.status)}</td></tr>`),
+    ...hoje.sem_celular.map((p) => `<tr><td>${esc(p.nome)}</td><td class="vazio">${esc(p.igreja)}</td><td class="n">${p.idade} anos</td><td class="vazio">sem celular: ligue</td></tr>`),
+    ...hoje.sem_whatsapp.map((p) => `<tr><td>${esc(p.nome)}</td><td class="vazio">${esc(p.igreja)}</td><td class="n">${p.idade} anos</td><td class="vazio">número sem WhatsApp: ligue</td></tr>`)].join("");
+  $("#conteudo").innerHTML = `<h1>Aniversários</h1>
+    <div class="cartao"><h2>🎂 Hoje (${esc(dataBR(hoje.data))})</h2>${doDia ? `<table><tbody>${doDia}</tbody></table>` : `<p class="vazio">Ninguém faz aniversário hoje.</p>`}
+      <p class="vazio">As felicitações são enviadas pelo grupo do WhatsApp, só com o seu comando ("enviar 1 2").</p></div>
+    <div class="grade-2">
+      <div class="cartao"><h2>Próximos 30 dias</h2>${listaAniversarios(prox.aniversariantes, prox.hoje)}</div>
+      <div class="cartao"><h2>${esc(MESES[mes - 1])}${estado.igreja ? ` — ${esc(nomeIgreja(estado.igreja))}` : ""} (${doMes.aniversariantes.length})</h2>${listaAniversarios(doMes.aniversariantes, prox.hoje)}</div>
+    </div>${fonte("cadastro do ACMS (datas de nascimento)")}`;
+}
+
+async function telaVisitas() {
+  const [v, sv, est] = await Promise.all([api("/visitas"), api(`/sem-visita${qIgreja()}`), api("/estudos")]);
+  const icone = { visita: "🏠", enfermo: "🙏", aconselhamento: "🤝", outro: "🗒️" };
+  $("#conteudo").innerHTML = `<h1>Visitas e acompanhamento</h1>
+    <div class="grade">${kpi("Visitas no mês", esc(v.total), v.por_igreja.map((p) => `${p.igreja}: ${p.total}`).join(" · "))}
+      ${kpi("Estudos bíblicos em andamento", esc(est.em_andamento), est.total ? `${est.encerrados.concluido} concluídos · ${est.encerrados.batismo} para batismo` : "")}</div>
+    <div class="grade-2">
+      <div class="cartao"><h2>Visitas de ${esc(dataBR(v.inicio))} a ${esc(dataBR(v.fim))}</h2>${v.visitas.length
+        ? `<table><tbody>${v.visitas.slice().reverse().map((x) => `<tr><td>${esc(diaMes(x.data))}</td><td>${icone[x.tipo] || "🏠"} ${esc(x.pessoa)}</td>
+          <td class="vazio">${esc(x.resumo)}${x.tem_detalhes ? " 🔒" : ""}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="vazio">Nenhuma visita registrada nesse período.</p>`}</div>
+      <div class="cartao"><h2>Membros sem visita há mais tempo${estado.igreja ? ` — ${esc(nomeIgreja(estado.igreja))}` : ""}</h2>${listaSemVisita(sv, 25)}</div>
+    </div>
+    <div class="cartao"><h2>📖 Estudos bíblicos</h2>${est.abertos.length
+      ? `<table><tbody>${est.abertos.map((e) => `<tr><td>${esc(e.interessado)}</td><td class="vazio">${esc(e.serie)}</td>
+        <td class="n">lição ${e.licao}${e.total_licoes ? `/${e.total_licoes}` : ""}</td><td class="vazio">${e.status === "pausado" ? "pausado" : ""}</td></tr>`).join("")}</tbody></table>`
+      : `<p class="vazio">Nenhum estudo em andamento.</p>`}</div>
+    ${fonte("o que você registrou no grupo do WhatsApp")}
+    <p class="vazio">"Visitas pendentes" (visitas agendadas) ainda não existe no assessor: por enquanto aparecem os membros sem visita há mais tempo.</p>`;
+}
+
+async function telaAgenda() {
+  const hoje = new Date();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const fim = new Date(hoje.getTime() + 6 * 86400000);
+  let d;
+  try {
+    d = await api(`/agenda?inicio=${iso(hoje)}&fim=${iso(fim)}`);
+  } catch (e) {
+    if (e instanceof PrecisaEntrar) throw e;
+    $("#conteudo").innerHTML = `<h1>Agenda</h1><p class="cartao vazio">Sem dados: ${esc(e.message)}.</p>`;
+    return null;
+  }
+  const dias = d.agenda.dias.map((dia) => `<div class="dia"><h3>${esc(nomeDia(dia.data))}</h3>
+    ${dia.pausa ? `<p class="alerta">🏖️ Rotina pausada: ${esc(dia.pausa)}</p>` : ""}
+    ${dia.eventos.length ? `<table><tbody>${dia.eventos.map((e) => `<tr><td class="num">${e.dia_inteiro ? "dia todo" : `${esc(hora(e.inicio))}–${esc(hora(e.fim))}`}</td>
+      <td>${esc(e.titulo)}</td><td class="vazio">${esc(e.calendario)}</td></tr>`).join("")}</tbody></table>`
+      : dia.pausa ? "" : `<p class="vazio">nada marcado</p>`}</div>`).join("");
+  const conflitos = d.agenda.conflitos.length ? `<div class="cartao"><h2>⚠️ Conflitos</h2><ul>${d.agenda.conflitos.map((c) =>
+    `<li>${esc(DIAS[(c.dia_semana + 1) % 7])} ${esc(hora(c.inicio))}–${esc(hora(c.fim))}: ${esc(c.a)} × ${esc(c.b)}</li>`).join("")}</ul>
+    <p class="vazio">Nada é mudado sem você pedir no grupo.</p></div>` : "";
+  $("#conteudo").innerHTML = `<h1>Agenda — próximos 7 dias</h1>${conflitos}<div class="cartao">${dias}</div>${fonte("Google Agenda (consultada agora), com as pausas do itinerário")}`;
+  return null;
+}
+
+async function telaFinancas() {
+  const [m, o] = await Promise.all([api("/financas/mes"), api("/financas/ontem")]);
+  const maiores = m.maiores_gastos || [];
+  $("#conteudo").innerHTML = `<h1>Finanças pessoais 🔒</h1>
+    ${m.vazio ? `<p class="cartao vazio">Sem dados: nenhum ganho ou gasto anotado neste mês.</p>` : `
+    <div class="grade">${kpi("Ganhos no mês", esc(reais(m.ganhos)))}${kpi("Gastos no mês", esc(reais(m.gastos)))}
+      ${kpi("Saldo", esc(reais(m.saldo)), m.fechado ? "mês fechado" : `até ${dataBR(m.ate)}`)}</div>
+    <div class="cartao"><h2>Onde mais saiu</h2>${maiores.length ? barras(maiores.map((g) => ({ rotulo: g.categoria, valor: Number(g.valor), texto: reais(g.valor) })),
+      { max: Math.max(...maiores.map((g) => Number(g.valor))) }) : `<p class="vazio">Sem dados.</p>`}</div>`}
+    <div class="cartao"><h2>Ontem (${esc(dataBR(o.ontem))})</h2>${o.dia ? `<p>Entrou ${esc(reais(o.dia.ganhos))} · saiu ${esc(reais(o.dia.gastos))}</p>
+      ${o.dia.lancamentos.length ? `<ul>${o.dia.lancamentos.map((l) => `<li>${l.tipo === "ganho" ? "💵" : "💸"} ${esc(l.descricao)} — ${esc(reais(l.valor))}</li>`).join("")}</ul>` : ""}`
+      : `<p class="vazio">Nada anotado ontem.</p>`}</div>
+    ${fonte("o que você anotou no grupo (\"gastei 30 de gasolina\")")}`;
+}
+
+async function telaFidelidade() {
+  const tipo = sessionStorage.getItem("tipo_fidelidade") || "dizimo";
+  const q = new URLSearchParams({ tipo, ...(estado.igreja ? { igreja_id: estado.igreja } : {}) });
+  const d = await api(`/fidelidade?${q}`);
+  const linhasIg = d.igrejas.map((i) => ({ rotulo: i.nome, partes: categorias(i) })).filter((x) => x.partes);
+  const classes = estado.igreja && d.igrejas[0] ? d.igrejas[0].classes.map((c) => ({ rotulo: c.classe, partes: categorias(c) })).filter((x) => x.partes) : [];
+  const total = d.distrito || d.igrejas[0];
+  $("#conteudo").innerHTML = `<h1>Fidelidade 🔒 — ${tipo === "dizimo" ? "dízimo" : "oferta"}</h1>
+    <div class="controles"><label>Tipo<select id="sel-tipo"><option value="dizimo"${tipo === "dizimo" ? " selected" : ""}>Dízimo</option>
+      <option value="oferta"${tipo === "oferta" ? " selected" : ""}>Oferta</option></select></label></div>
+    ${d.periodo && total ? `<div class="grade">
+      ${kpi("Regulares (4+ meses)", esc(pctInt(total.regulares, total.total)), `${total.regulares} de ${total.total}`)}
+      ${kpi("Recorrentes", esc(total.recorrentes), "8 a 12 dos 12 meses")}
+      ${kpi("Sazonais", esc(total.sazonais), "4 a 7 meses")}
+      ${kpi("Pontuais", esc(total.pontuais), "1 a 3 meses")}
+    </div>
+    <div class="cartao"><h2>Por igreja</h2>${empilhadas(linhasIg)}${LEGENDA_FIDELIDADE}</div>
+    ${classes.length ? `<div class="cartao"><h2>Por classificação do ACMS</h2>${empilhadas(classes)}${LEGENDA_FIDELIDADE}</div>` : ""}
+    ${fonte(`ACMS, Fidelidade da Igreja (12 meses até ${mesCurto(d.periodo)})`)}
+    <p class="vazio">Só regularidade (meses com lançamento), nunca valores. Ausência de registro não significa ausência de contribuição.</p>`
+    : `<p class="vazio cartao">Sem dados de fidelidade importados.</p>`}`;
+  $("#sel-tipo").addEventListener("change", (e) => { sessionStorage.setItem("tipo_fidelidade", e.target.value); mostrar(); });
+}
+
+// Guardadas para a próxima fase (fora do menu, mas o endereço funciona): indicadores e Escola Sabatina
+async function telaIndicadores() {
+  estado.catalogo ??= await api("/catalogo");
+  const todos = [];
+  estado.catalogo.boletins.forEach((b) => b.indicadores.forEach((i) => { if (!todos.some((t) => t.codigo === i.codigo)) todos.push(i); }));
+  const codigo = sessionStorage.getItem("indicador") || "dizimistas";
+  const [d, h] = await Promise.all([api(`/indicadores/${codigo}${qIgreja()}`), api(`/indicadores/${codigo}/historico${qIgreja()}`)]);
+  const series = h.series.map((s, i) => ({ nome: ROTULO_BOLETIM[s.boletim], classe: i ? "c2" : "c1", pontos: s.pontos.map((p) => ({ x: p.periodo, y: p.valor })) }));
+  $("#conteudo").innerHTML = `<h1>Indicadores</h1>
+    <div class="controles"><label>Indicador<select id="sel-indicador">${todos.map((i) => `<option value="${esc(i.codigo)}"${i.codigo === codigo ? " selected" : ""}>${esc(i.nome)}</option>`).join("")}</select></label></div>
+    ${d.fontes.map((f) => `<div class="cartao"><h2>${selo(f.boletim)} ${esc(d.nome)}: ${valorPct(f.valor)}</h2>${f.por_igreja.length ? barras(f.por_igreja.map((p) => ({ rotulo: p.igreja, valor: p.valor }))) : ""}</div>`).join("") || `<p class="vazio cartao">Sem dados.</p>`}
+    <div class="cartao"><h2>Evolução mês a mês</h2>${linhas(series)}</div>`;
+  $("#sel-indicador").addEventListener("change", (e) => { sessionStorage.setItem("indicador", e.target.value); mostrar(); });
+  return d.referencias;
+}
+
+// ---------------- navegação ----------------
+const TELAS = { painel: telaPainel, igrejas: telaIgrejas, membros: telaMembros, aniversarios: telaAniversarios, visitas: telaVisitas,
+  agenda: telaAgenda, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
+const nomeIgreja = (id) => estado.igrejas.find((i) => String(i.id) === String(id))?.nome || "";
+
+function escolherIgreja(id) {
+  estado.igreja = id ? String(id) : "";
+  $("#sel-igreja").value = estado.igreja;
+  mostrar();
+}
+
+async function atualizarRestrito(liberado) {
+  estado.eu.restrito_liberado = liberado;
+  document.querySelectorAll("[data-restrito]").forEach((a) => { a.hidden = !liberado; });
+  $("#liberar").hidden = liberado;
+}
+
+function fecharMenu() { $("#menu").classList.remove("aberto"); $("#abrir-menu").setAttribute("aria-expanded", "false"); }
+
+async function mostrar() {
+  const tela = (location.hash.replace("#/", "") || "painel");
+  fecharMenu();
+  document.querySelectorAll(".menu a").forEach((a) => a.classList.toggle("ativo", a.dataset.tela === tela));
+  $("#conteudo").innerHTML = `<p class="vazio">Carregando…</p>`;
+  try {
+    const ref = await (TELAS[tela] || telaPainel)();
+    $("#fontes").textContent = rodape(ref || await api("/fontes"));
+  } catch (e) {
+    if (e instanceof PrecisaEntrar) return mostrarLogin();
+    $("#conteudo").innerHTML = `<p class="alerta">${esc(e.message)}</p>`;
+  }
+}
+
+function mostrarLogin() {
+  $("#app").hidden = true;
+  $("#tela-login").hidden = false;
+  $("#faixa-demo").hidden = true;
+}
+
+async function iniciarApp() {
+  estado.eu = await api("/eu");
+  estado.igrejas = await api("/igrejas");
+  $("#faixa-demo").hidden = !estado.eu.demo;
+  $("#usuario").textContent = estado.eu.usuario;
+  $("#sel-igreja").innerHTML = `<option value="">Distrito (todas)</option>` +
+    estado.igrejas.map((i) => `<option value="${i.id}">${esc(i.nome)}</option>`).join("");
+  await atualizarRestrito(estado.eu.restrito_liberado);
+  $("#tela-login").hidden = true;
+  $("#app").hidden = false;
+  await mostrar();
+}
+
+$("#form-login").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  $("#erro-login").textContent = "";
+  const corpo = JSON.stringify({ usuario: f.usuario.value, senha: f.senha.value, codigo: f.codigo.value });
+  f.senha.value = f.codigo.value = "";  // não deixa senha nem código na tela
+  try {
+    await api("/entrar", { method: "POST", body: corpo });
+    await iniciarApp();
+  } catch (e) {
+    $("#erro-login").textContent = e.message;
+  }
+});
+$("#sel-igreja").addEventListener("change", (e) => escolherIgreja(e.target.value));
+$("#sair").addEventListener("click", async () => { await api("/sair", { method: "POST" }).catch(() => {}); mostrarLogin(); });
+$("#liberar").addEventListener("click", async () => { if (await pedirCodigo()) location.hash = "#/fidelidade"; });
+$("#abrir-menu").addEventListener("click", () => {
+  const aberto = $("#menu").classList.toggle("aberto");
+  $("#abrir-menu").setAttribute("aria-expanded", String(aberto));
+});
+window.addEventListener("hashchange", mostrar);
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+iniciarApp().catch((e) => (e instanceof PrecisaEntrar ? mostrarLogin() : ($("#conteudo").textContent = e.message)));

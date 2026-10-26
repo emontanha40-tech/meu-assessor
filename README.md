@@ -48,6 +48,20 @@ docker compose exec app python -m assessor.api.usuario criar
 Também: `desbloquear` (depois de 5 tentativas erradas) e `sair-de-tudo` (encerra todas as sessões).
 Detalhes em `docs/SEGURANCA.md`.
 
+**Telas (Fase 2, só leitura):** http://127.0.0.1:8000/app/ — Painel, Igrejas, Membros, Aniversários, Visitas e
+Agenda; Finanças e Fidelidade aparecem depois de confirmar o código (vale 10 minutos). No Chrome dá para instalar
+como aplicativo (ícone na barra de endereço). Os dados nunca ficam guardados no navegador.
+
+**Demonstração com dados fictícios** (banco separado `pastorone_demo`, sem agendador e sem WhatsApp):
+
+```bash
+docker compose --profile demo up -d app_demo
+```
+
+Abre em http://127.0.0.1:8001/app/ com a faixa "DADOS DE TESTE" (o login é o mesmo do pastor). Para recriar os
+dados: apagar e criar o banco `pastorone_demo`, depois `docker compose --profile demo run --rm app_demo alembic
+upgrade head` e `docker compose --profile demo run --rm app_demo python -m assessor.demo.semear`.
+
 ## Configuração (`.env`)
 
 Copie `env-exemplo.txt` para `.env` e preencha. Variáveis principais:

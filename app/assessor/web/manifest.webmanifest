@@ -1,0 +1,12 @@
+{
+  "name": "Pastor One",
+  "short_name": "Pastor One",
+  "description": "Gestão pastoral com os dados do Meu Assessor",
+  "lang": "pt-BR",
+  "start_url": "/app/",
+  "scope": "/app/",
+  "display": "standalone",
+  "background_color": "#F5F6F8",
+  "theme_color": "#1F2A44",
+  "icons": [{"src": "icone.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}]
+}

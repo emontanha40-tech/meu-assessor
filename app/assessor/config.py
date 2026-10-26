@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     webhook_token: str = ""
     # Cookie de sessão do aplicativo só por HTTPS (ligar quando houver HTTPS; em 127.0.0.1 fica desligado)
     app_cookie_seguro: bool = False
+    # Cópia de demonstração do aplicativo (banco pastorone_demo, dados fictícios): sem agendador, sem WhatsApp
+    modo_demo: bool = False
 
 
     # IA

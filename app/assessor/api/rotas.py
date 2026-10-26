@@ -1,8 +1,8 @@
 """Rotas /api/v1 do aplicativo (Pastor One): SÓ LEITURA, sobre as mesmas funções dados_* que o WhatsApp usa.
 
 - Toda rota (menos o login) exige a sessão (cookie HttpOnly, SameSite=Strict).
-- Dado restrito (🔒: fidelidade, Escola Sabatina por pessoa, "quem reclassificar", detalhe de visita) exige o
-  código de 6 dígitos confirmado nos últimos 10 minutos e fica na auditoria (canal "app"), como no WhatsApp.
+- Dado restrito (🔒: fidelidade, finanças pessoais, Escola Sabatina por pessoa, "quem reclassificar", detalhe de
+  visita) exige o código de 6 dígitos confirmado nos últimos 10 minutos e fica na auditoria (canal "app").
 - Nenhuma rota altera dados do assessor (as ações virão depois, com confirmação).
 - As portas só atendem este computador (127.0.0.1, ver docker-compose.yml).
 """
@@ -125,7 +125,8 @@ def sair(resposta: Response, se: SessaoApp = Depends(sessao_valida), s: Session 
 @router.get("/eu")
 def eu(se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
     return {"usuario": s.get(UsuarioApp, se.usuario_id).nome,
-            "restrito_liberado": acesso.confirmado_recentemente(se, agora())}
+            "restrito_liberado": acesso.confirmado_recentemente(se, agora()),
+            "demo": get_settings().modo_demo}  # o app mostra a faixa "DADOS DE TESTE"
 
 
 # ---------------- igrejas e indicadores ----------------
@@ -143,6 +144,19 @@ def distrito(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
 @router.get("/igrejas/{igreja_id}")
 def ficha_igreja(igreja_id: int, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
     return painel.dados_ficha_igreja(s, _igreja(s, igreja_id), agora().date())
+
+
+@router.get("/catalogo")
+def catalogo(_=Depends(sessao_valida)) -> dict:
+    """Boletins e indicadores (código e nome), para os seletores do aplicativo."""
+    return {"boletins": [{"codigo": b, "indicadores": [{"codigo": i.codigo, "nome": i.nome} for i in CATALOGO[b]]}
+                         for b in CATALOGO]}
+
+
+@router.get("/indicadores/{codigo}/historico")
+def indicador_historico(codigo: str, igreja_id: int | None = None, _=Depends(sessao_valida),
+                        s: Session = Depends(banco)) -> dict:
+    return painel.dados_historico(s, codigo, _igreja(s, igreja_id))
 
 
 @router.get("/indicadores/{codigo}")
@@ -303,12 +317,12 @@ def agenda_hoje(_=Depends(sessao_valida), s: Session = Depends(banco),
 
 
 @router.get("/financas/mes")
-def financas_mes(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+def financas_mes(_=Depends(restrito("app.financas")), s: Session = Depends(banco)) -> dict:
     return registro.dados_mes(s, agora().date(), maiores=5) or {"ate": agora().date().isoformat(), "vazio": True}
 
 
 @router.get("/financas/ontem")
-def financas_ontem(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+def financas_ontem(_=Depends(restrito("app.financas")), s: Session = Depends(banco)) -> dict:
     return registro.dados_ontem(s, agora().date())
 
 

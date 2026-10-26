@@ -1,10 +1,12 @@
 import logging
 import secrets
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -66,6 +68,10 @@ def obter_planilha_factory():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if get_settings().modo_demo:  # demonstração: nada de rotinas nem mensagens no WhatsApp
+        log.info("modo demonstração: agendador desligado")
+        yield
+        return
     sched = agendador.iniciar(SessionLocal, obter_canal, agenda_google)
     yield
     sched.shutdown(wait=False)
@@ -73,6 +79,27 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Meu Assessor", version="0.2.0", lifespan=lifespan)
 app.include_router(api_rotas.router)  # /api/v1 do aplicativo (Pastor One): só leitura, com login
+# Telas do Pastor One (HTML/CSS/JS simples, sem compilação), servidas pelo próprio assessor
+app.mount("/app", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="app")
+
+POLITICA_APP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+                "manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+@app.middleware("http")
+async def cabecalhos_de_seguranca(request: Request, call_next):
+    resposta = await call_next(request)
+    caminho = request.url.path
+    if caminho.startswith(("/app", "/api")):
+        resposta.headers["X-Content-Type-Options"] = "nosniff"
+        resposta.headers["Referrer-Policy"] = "no-referrer"
+        resposta.headers["X-Frame-Options"] = "DENY"
+    if caminho.startswith("/app"):
+        resposta.headers["Content-Security-Policy"] = POLITICA_APP
+        resposta.headers["Cache-Control"] = "no-cache"  # sempre confere a versão nova das telas
+    if caminho.startswith("/api"):
+        resposta.headers["Cache-Control"] = "no-store"  # dado pastoral não fica guardado no navegador
+    return resposta
 
 
 @app.get("/health")
@@ -98,7 +125,7 @@ async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
                             sessao_factory=Depends(obter_sessao_factory),
                             agenda_factory=Depends(obter_agenda_factory),
                             planilha_factory=Depends(obter_planilha_factory)):
-    if not _token_valido(request.headers.get("x-assessor-token", ""), cfg.webhook_token):
+    if cfg.modo_demo or not _token_valido(request.headers.get("x-assessor-token", ""), cfg.webhook_token):
         log.warning("webhook recusado: código secreto ausente ou errado (origem %s)",
                     request.client.host if request.client else "?")
         raise HTTPException(status_code=401, detail="não autorizado")
