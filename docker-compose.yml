@@ -131,7 +131,7 @@ services:
       - ./app:/app
 
   # Cópia de segurança diária do banco do assessor em app/dados/backups (fora do Git).
-  # Confere de hora em hora; faz uma cópia por dia e guarda 30 dias. Cópias manuais (outro nome) não são apagadas.
+  # Confere a cada 10 minutos (o PC pode acordar tarde); faz uma cópia por dia e guarda 30 dias. Cópias manuais (outro nome) não são apagadas.
   backup:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -156,7 +156,7 @@ services:
             fi
           fi
           find /backups -name 'assessor-20*.sql.gz' -mtime +30 -delete
-          sleep 3600
+          sleep 600  # 10 min: quando o PC acorda, a cópia do dia sai logo
         done
 
 volumes:
