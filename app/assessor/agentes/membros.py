@@ -17,7 +17,7 @@ from assessor.agentes.base import Contexto, Resultado, com_historico
 from assessor.comum import buscar_por_nome, igreja_por_nome, normalizar as normalizar_titulo
 from assessor.indicadores import leituras, painel
 from assessor.mordomia import fidelidade
-from assessor.pastoral import escola_sabatina
+from assessor.pastoral import escola_sabatina, liderancas
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import Igreja, Lider, Membro
 from assessor.pastoral.aniversarios import _idade, aniversariantes
@@ -119,6 +119,9 @@ def responder(texto: str, ctx: Contexto, ia: ProvedorIA) -> Resultado:
     classificacao = r.get("classificacao") if r.get("classificacao") in listas["classificacoes"] else ""
     sexo = r.get("sexo") if r.get("sexo") in ("M", "F") else ""
 
+    if acao in ("oficiais", "cargo") and (pedido := liderancas.interpretar(texto)) and pedido["categorias"]:
+        # a frase cita um grupo (anciãos, diáconos…): vem só esse grupo, nunca a liderança inteira
+        return Resultado("pastoral", liderancas.responder(s, texto), "membros")
     if acao == "pessoa":
         texto_r = pessoa(s, str(r.get("nome") or ""), ctx.agora.date())
     elif acao == "cargo":
@@ -206,9 +209,11 @@ MAX_CARGOS_NO_TITULO = 4
 
 
 def dados_por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int | None,
-                    todos: bool = False) -> dict:
+                    todos: bool = False, titulo: str | None = None) -> dict:
     """Quem ocupa os cargos pedidos. Cada pessoa aparece uma vez, com os cargos dela."""
-    if todos or len(cargos) + len(deptos) > MAX_CARGOS_NO_TITULO:
+    if titulo:
+        pass  # título dado por quem pediu (ex.: "Anciãos" para o departamento Ancionato/Diretoria)
+    elif todos or len(cargos) + len(deptos) > MAX_CARGOS_NO_TITULO:
         titulo = "Líderes e oficiais"
     else:
         titulo = " / ".join(cargos) + (" de " if cargos and deptos else "") + " / ".join(deptos)
@@ -236,8 +241,9 @@ def dados_por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id:
     return d
 
 
-def por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int | None, todos: bool = False) -> str:
-    return membros_whatsapp.por_cargo(dados_por_cargo(s, cargos, deptos, igreja_id, todos))
+def por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id: int | None, todos: bool = False,
+              titulo: str | None = None) -> str:
+    return membros_whatsapp.por_cargo(dados_por_cargo(s, cargos, deptos, igreja_id, todos, titulo))
 
 
 def _filtrar(s: Session, igreja_id: int | None, classificacao: str, sexo: str):

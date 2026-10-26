@@ -14,7 +14,7 @@ from assessor.config import get_settings
 from assessor.ia import custos, custos_whatsapp
 from assessor.ia.provedor import ProvedorIA
 from assessor.indicadores import leituras
-from assessor.pastoral import aniversarios
+from assessor.pastoral import aniversarios, liderancas
 
 EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES, **pausas.EXECUTORES}
 
@@ -280,6 +280,9 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
             return institucional.ignorar(ctx, t)
         if (r := _comando_automacao(comandos._sem_acento(t), ctx)) is not None:
             return r
+        # liderança ("anciãos da central", "quem são os diáconos", "liderança de Uraí"): direto, sem IA
+        if (lideranca := liderancas.responder(ctx.s, texto)) is not None:
+            return Resultado("pastoral", lideranca, "membros")
 
     if ctx.s is not None and (resposta := confirmacoes.classificar_resposta(texto)):
         if (pend := confirmacoes.pendente(ctx.s, ctx.agora)) is not None:

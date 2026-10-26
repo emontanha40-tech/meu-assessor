@@ -65,7 +65,7 @@ def perguntar(s, texto, pedido):
 
 
 def test_prompt_traz_listas_reais_do_banco(s):
-    _, ia = perguntar(s, "anciãos de Sertaneja", {"acao": "outro"})
+    _, ia = perguntar(s, "quantos membros em Sertaneja", {"acao": "outro"})  # liderança nem chega à IA
     p = ia.sistemas[1]
     assert '"Sertaneja"' in p and '"Ancião(a)"' in p and '"Sociedade de Jovens Adventistas"' in p
     assert '"5. A resgatar"' in p
@@ -97,12 +97,11 @@ def test_prefixo_de_nome_e_sem_acento(s):
 
 def test_cargo_com_e_sem_igreja(s):
     r, _ = perguntar(s, "anciãos de Sertaneja", {"acao": "cargo", "cargos": ["Ancião(a)"], "igreja": "Sertaneja"})
-    assert r.startswith("*Ancião(a) — Sertaneja* (1 pessoa)")
+    assert r.startswith("*Anciãos — Sertaneja* (1 pessoa)")  # reconhecido direto, sem IA
     assert "*João Pereira* · sem WhatsApp\n   • Ancião(a) – Ancionato/Diretoria" in r
     r, _ = perguntar(s, "diretor de jovens", {"acao": "cargo", "cargos": ["Diretor(a)", "Diretor"],
                                               "departamentos": ["Sociedade de Jovens Adventistas"]})
-    # "Diretor" não existe no cadastro deste teste: é descartado (só valores reais passam)
-    assert r.startswith("*Diretor(a) de Sociedade de Jovens Adventistas — distrito* (1 pessoa)")
+    assert r.startswith("*Direção — Jovens — distrito* (1 pessoa)")  # só o diretor, sem associados
     assert "*Keila Fernandes Dos Anjos* (Uraí) · (43) 99999-0001\n   • Diretor(a) – Sociedade de Jovens Adventistas" in r
 
 
