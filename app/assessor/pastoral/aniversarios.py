@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from assessor.canais.base import Canal
 from assessor.comum import telefone_legivel
-from assessor.pastoral import aniversarios_whatsapp
+from assessor.pastoral import aniversarios_whatsapp, contatos
 from assessor.models import EnvioAniversario, Igreja, Membro, SugestaoContato
 
 LETRAS = "abcd"
@@ -80,6 +80,17 @@ def _idade(m: Membro, dia: date) -> int:
 
 
 SEM_WHATSAPP = "número sem WhatsApp"
+MOTIVO_DIVERGENTE = "número do ACMS diferente do contato do pastor"
+
+
+def _indice_contatos(s: Session, canal: Canal | None):
+    """Contatos do WhatsApp do pastor; None quando não dá para ler (aí segue sem essa conferência)."""
+    if canal is None or not hasattr(canal, "listar_contatos"):
+        return None
+    try:
+        return contatos.indice_contatos(s, canal)
+    except Exception:  # noqa: BLE001 — falha na leitura dos contatos não pode travar a lista
+        return None
 
 
 def _verificar(canal: Canal | None, numeros: list[str]) -> dict[str, str | None] | None:
@@ -113,11 +124,20 @@ def propor(s: Session, dia: date, canal: Canal | None = None) -> str | None:
     proxima = max((e.ordem for e in existentes.values()), default=0) + 1
     novos = [m for m in pessoas if m.id not in existentes]
     conferidos = _verificar(canal, [n for m in novos if (n := numero_whatsapp(m))])
+    indice = _indice_contatos(s, canal) if novos else None
     sem_celular, sem_whatsapp = [], []
     for m in novos:
         numero = numero_whatsapp(m)
         valido = bool(numero) and (conferidos is None or conferidos.get(numero) is not None)
-        if valido:
+        destino = (conferidos or {}).get(numero) or numero
+        divergente = (contatos.contato_divergente(m, destino, indice)
+                      if valido and indice and m.wa_fonte not in ("escolhido", "contato") else None)
+        if divergente:  # o contato do pastor tem outro número: ele vê os dois e escolhe ('usar 1a')
+            contatos.registrar_divergencia(s, m, divergente, destino)
+            s.add(EnvioAniversario(membro_id=m.id, data=dia, ordem=proxima, texto=texto_padrao(m), status="escolher",
+                                   erro=MOTIVO_DIVERGENTE))
+            proxima += 1
+        elif valido:
             s.add(EnvioAniversario(membro_id=m.id, data=dia, ordem=proxima, texto=texto_padrao(m)))
             proxima += 1
         elif _sugestoes(s, m):  # contatos parecidos no WhatsApp do pastor: ele escolhe ('usar 2b')
@@ -150,6 +170,8 @@ def dados_lista_do_dia(s: Session, dia: date, sem_celular: list[Membro] | None =
         m = s.get(Membro, e.membro_id)
         itens.append({**_pessoa(s, m, dia), "ordem": e.ordem, "status": e.status,
                       "sem_whatsapp": e.status == "erro" and SEM_WHATSAPP in e.erro,
+                      "motivo_escolha": ("numero_diferente" if e.erro.startswith(MOTIVO_DIVERGENTE) else "sem_whatsapp")
+                      if e.status == "escolher" else None,
                       "texto_proprio": e.texto if e.status == "proposto" and e.texto != texto_padrao(m) else None,
                       "sugestoes": [{"letra": letra, "nome_contato": sug.nome_contato, "numero": sug.numero}
                                     for letra, sug in zip(LETRAS, _sugestoes(s, m))] if e.status == "escolher" else []})
@@ -242,8 +264,11 @@ def usar(s: Session, dia: date, ordem: int, escolha: str) -> str:
     for sug in sugestoes:
         sug.status = "escolhida" if sug is escolhida else "descartada"
     m.wa_destino, m.wa_fonte = escolhida.numero, "escolhido"
-    e.status = "proposto"
+    e.status, e.erro = "proposto", ""
     s.commit()
+    if escolhida.nome_contato == contatos.ROTULO_ACMS:
+        return (f"Pronto: {m.nome.split()[0]} fica com o número do cadastro do ACMS (vale pros próximos anos também). "
+                f"Pra mandar a felicitação: *enviar {ordem}*.")
     return (f"Pronto: liguei {m.nome.split()[0]} ao seu contato \"{escolhida.nome_contato}\" "
             f"(vale pros próximos anos também). Pra mandar a felicitação: *enviar {ordem}*.")
 
@@ -275,3 +300,22 @@ def dados_semana(s: Session, hoje: date, dias: int = 7) -> dict:
 
 def semana(s: Session, hoje: date, dias: int = 7) -> str:
     return aniversarios_whatsapp.semana(dados_semana(s, hoje, dias))
+
+
+def reabrir_por_numero_errado(s: Session, canal: Canal, dia: date, ordem: int) -> str:
+    """Felicitação que já foi para um número diferente do contato do pastor: volta para ele escolher o número
+    ('usar Na') e só sai de novo com 'enviar N'. Fica registrado para onde tinha ido."""
+    e = next((x for x in propostas_do_dia(s, dia) if x.ordem == ordem and x.status == "enviado"), None)
+    if e is None:
+        return f"A {ordem} de hoje não está como enviada."
+    m = s.get(Membro, e.membro_id)
+    indice = _indice_contatos(s, canal)
+    usado = m.wa_destino or numero_whatsapp(m)
+    divergente = contatos.contato_divergente(m, usado, indice) if indice else None
+    if divergente is None:
+        return f"Não achei um contato seu de {m.nome.split()[0]} com número diferente do que foi usado."
+    contatos.registrar_divergencia(s, m, divergente, usado)
+    e.status, e.erro = "escolher", f"{MOTIVO_DIVERGENTE} (antes enviada para o final {usado[-4:]}, id {e.wa_id})"
+    e.wa_id, e.enviado_em = "", None
+    s.commit()
+    return _texto_lista(s, dia)

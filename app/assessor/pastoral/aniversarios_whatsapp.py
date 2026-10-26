@@ -17,6 +17,13 @@ def lista_do_dia(d: dict) -> str:
         linhas.append(f"*{p['ordem']}. {p['nome']}* ({p['igreja']}, {p['idade']} anos){situacao}")
         if p["texto_proprio"]:
             linhas.append(f"   ✏️ texto próprio: {p['texto_proprio']}")
+        elif p["status"] == "escolher" and p.get("motivo_escolha") == "numero_diferente":
+            linhas.append("   O número do cadastro do ACMS é diferente do seu contato. Qual usar?")
+            for i, s in enumerate(p["sugestoes"]):
+                rotulo = f"seu contato \"{s['nome_contato']}\"" if i == 0 else s["nome_contato"]
+                recomendado = " (recomendado)" if i == 0 else ""
+                linhas.append(f"   {s['letra']}) {rotulo} — {telefone_legivel(s['numero'])}{recomendado}")
+            linhas.append(f"   Responde *usar {p['ordem']}a* (seu contato) ou *usar {p['ordem']}b* (cadastro)")
         elif p["status"] == "escolher":
             linhas.append("   O número do cadastro não tem WhatsApp. É algum destes contatos seus?")
             linhas += [f"   {s['letra']}) {s['nome_contato']} — {telefone_legivel(s['numero'])}"

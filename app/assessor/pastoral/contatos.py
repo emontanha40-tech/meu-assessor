@@ -5,6 +5,9 @@
 2) Para quem continuar sem WhatsApp: contatos salvos no WhatsApp do pastor com nome parecido.
    Um único contato claramente igual → liga sozinho. Qualquer dúvida → vira sugestão, e o pastor
    escolhe no dia do aniversário ('usar 2b'). O telefone do ACMS nunca é apagado.
+3) Regra do pastor (26/10/2026): o contato salvo no WhatsApp dele costuma estar mais certo que o ACMS. Quando há
+   UM contato dele claramente com o mesmo nome e número DIFERENTE do que o assessor usaria, nada sai sozinho: no dia,
+   a lista mostra "a) seu contato (recomendado)" e "b) número do cadastro do ACMS", e ele escolhe ('usar 1a').
 
 Uso (dentro do container):
     python -m assessor.pastoral.contatos            # prévia
@@ -88,6 +91,48 @@ def pontuar(nome_membro: str, nome_contato: str, extras: set[str]) -> int:
     return min(80, 40 + 20 * (len(comuns) - 1))
 
 
+ROTULO_ACMS = "número do cadastro do ACMS"
+
+
+def indice_contatos(s: Session, canal: Canal) -> tuple[dict[str, list[tuple[str, str]]], set[str]]:
+    """Contatos do WhatsApp do pastor agrupados pelo primeiro nome (sem títulos como "irmã", "pr")."""
+    extras = {p for i in s.scalars(select(Igreja.nome)) for p in _palavras(i)} | {"cp", "distrito"}
+    por_primeiro: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for numero, nome in canal.listar_contatos():
+        if palavras := _palavras(nome, TITULOS | extras):
+            por_primeiro[palavras[0]].append((numero, nome))
+    return por_primeiro, extras
+
+
+def mesmo_numero(a: str, b: str) -> bool:
+    """Mesmo telefone mesmo com ou sem o 9 extra e o 55 (compara os 8 últimos dígitos)."""
+    da, db = re.sub(r"\D", "", a or ""), re.sub(r"\D", "", b or "")
+    return bool(da) and da[-8:] == db[-8:]
+
+
+def contato_divergente(m: Membro, numero_usado: str, indice) -> tuple[int, str, str] | None:
+    """(pontuação, número, nome) do ÚNICO contato do pastor claramente com o mesmo nome, quando o número dele é
+    diferente do que o assessor usaria. None quando não há dúvida."""
+    por_primeiro, extras = indice
+    primeiro = (_palavras(m.nome) or [""])[0]
+    fortes = [x for x in ((pontuar(m.nome, nome, extras), numero, nome) for numero, nome in por_primeiro[primeiro])
+              if x[0] >= PONTUACAO_FORTE]
+    if len(fortes) != 1 or mesmo_numero(fortes[0][1], numero_usado):
+        return None
+    return fortes[0]
+
+
+def registrar_divergencia(s: Session, m: Membro, contato: tuple[int, str, str], numero_acms: str) -> None:
+    """As duas opções para o pastor escolher: a) o contato dele (primeiro, recomendado) e b) o número do ACMS."""
+    for antiga in s.scalars(select(SugestaoContato).where(SugestaoContato.membro_id == m.id,
+                                                          SugestaoContato.status == "pendente")):
+        s.delete(antiga)
+    nota, numero, nome = contato
+    s.add(SugestaoContato(membro_id=m.id, numero=numero, nome_contato=nome[:160], pontuacao=nota))
+    s.add(SugestaoContato(membro_id=m.id, numero=numero_acms, nome_contato=ROTULO_ACMS, pontuacao=0))
+    s.flush()
+
+
 def conferir(s: Session, canal: Canal, gravar: bool = False) -> Resultado:
     res = Resultado()
     try:
@@ -125,11 +170,7 @@ def conferir(s: Session, canal: Canal, gravar: bool = False) -> Resultado:
                 sobra.append(m)
 
         # 2) contatos salvos no WhatsApp do pastor
-        extras = {p for i in s.scalars(select(Igreja.nome)) for p in _palavras(i)} | {"cp", "distrito"}
-        por_primeiro: dict[str, list[tuple[str, str]]] = defaultdict(list)
-        for numero, nome in canal.listar_contatos():
-            if palavras := _palavras(nome, TITULOS | extras):
-                por_primeiro[palavras[0]].append((numero, nome))
+        por_primeiro, extras = indice_contatos(s, canal)
         for m in sobra:
             primeiro = (_palavras(m.nome) or [""])[0]
             notas = sorted(((pontuar(m.nome, nome, extras), numero, nome) for numero, nome in por_primeiro[primeiro]),

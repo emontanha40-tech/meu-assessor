@@ -219,3 +219,59 @@ def test_dados_da_lista_e_da_semana_para_o_aplicativo(s):
     sem = aniversarios.dados_semana(s, HOJE.date())
     assert [(a["data"], a["nome"], a["idade"]) for a in sem["aniversariantes"]][:2] == [
         ("2026-10-24", "João Souza", 51), ("2026-10-24", "MARIA DA SILVA", 46)]
+
+
+class CanalComContatos(CanalVerificador):
+    """WhatsApp do pastor com contatos salvos: a Maria está com OUTRO número; o João, com o mesmo do cadastro."""
+
+    def __init__(self):
+        super().__init__({"5543999990001": "5543999990001", "5543999990002": "5543999990002",
+                          "5543988887777": "5543988887777"})
+
+    def listar_contatos(self):
+        return [("5543988887777", "Maria da Silva"), ("554399990002", "João Souza"), ("5543911112222", "Mariana Lopes")]
+
+
+def test_numero_diferente_do_contato_do_pastor_pede_escolha(s):
+    canal = CanalComContatos()
+    r = aniversarios.propor(s, HOJE.date(), canal)
+    assert "*1. João Souza*" in r  # contato com o mesmo número: segue normal
+    assert "O número do cadastro do ACMS é diferente do seu contato. Qual usar?" in r
+    assert 'a) seu contato "Maria da Silva" — (43) 98888-7777 (recomendado)' in r
+    assert "b) número do cadastro do ACMS — (43) 99999-0001" in r
+    maria = s.scalar(select(EnvioAniversario).where(EnvioAniversario.status == "escolher"))
+    assert maria.ordem == 2
+    assert "Não achei esses números" in aniversarios.enviar(s, canal, HOJE.date(), "enviar 2")  # sem escolher, nada sai
+    assert canal.enviadas == []
+    assert "liguei MARIA ao seu contato" in aniversarios.usar(s, HOJE.date(), 2, "a")
+    aniversarios.enviar(s, canal, HOJE.date(), "enviar 2")
+    assert canal.enviadas[0][0] == "5543988887777"  # foi para o contato do pastor
+    m = s.get(Membro, maria.membro_id)
+    assert (m.wa_destino, m.wa_fonte) == ("5543988887777", "escolhido")
+
+
+def test_escolha_do_cadastro_fica_guardada_e_nao_pergunta_de_novo(s):
+    from datetime import timedelta
+    canal = CanalComContatos()
+    aniversarios.propor(s, HOJE.date(), canal)
+    assert "fica com o número do cadastro do ACMS" in aniversarios.usar(s, HOJE.date(), 2, "b")
+    m = s.scalar(select(Membro).where(Membro.nome == "MARIA DA SILVA"))
+    assert (m.wa_destino, m.wa_fonte) == ("5543999990001", "escolhido")
+    ano_que_vem = HOJE.date() + timedelta(days=365)
+    r = aniversarios.propor(s, ano_que_vem, canal)
+    assert "diferente do seu contato" not in r  # a escolha do pastor vale para os próximos anos
+
+
+def test_felicitacao_enviada_ao_numero_errado_volta_para_escolher(s):
+    canal = CanalComContatos()
+    sem_contatos = CanalVerificador(canal.existentes)  # como era antes da regra nova
+    aniversarios.propor(s, HOJE.date(), sem_contatos)
+    aniversarios.enviar(s, sem_contatos, HOJE.date(), "enviar 2")
+    assert sem_contatos.enviadas[0][0] == "5543999990001"  # foi para o número do cadastro
+    r = aniversarios.reabrir_por_numero_errado(s, canal, HOJE.date(), 2)
+    assert 'a) seu contato "Maria da Silva"' in r
+    e = s.scalar(select(EnvioAniversario).where(EnvioAniversario.ordem == 2))
+    assert e.status == "escolher" and "final 0001" in e.erro
+    aniversarios.usar(s, HOJE.date(), 2, "a")
+    aniversarios.enviar(s, canal, HOJE.date(), "enviar 2")
+    assert canal.enviadas[-1][0] == "5543988887777"
