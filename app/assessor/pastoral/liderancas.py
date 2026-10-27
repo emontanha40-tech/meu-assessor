@@ -89,8 +89,9 @@ ESSENCIAIS = {"Ancionato/Diretoria": "ancião", "Secretaria": "secretário(a)", 
 # 2025, cap. 5, p. 42: a congregação vota "assistentes do grupo").
 ESSENCIAIS_GRUPO = {"Ancionato/Diretoria": "diretor(a) do grupo", "Secretaria": "secretário(a)",
                     "Tesouraria": "tesoureiro(a)", "Escola Sabatina": "diretor(a) da Escola Sabatina"}
-# Departamentos da lista oficial de oficiais (modelo "Oficiais 2026" da Associação) → nomes que o ACMS usa.
-# Serve para mostrar quais departamentos estão sem líder cadastrado. Só a estrutura; nunca nomes de pessoas.
+# Departamentos da "Relação de Oficiais Padrão" (formulário da Associação, em branco, em
+# app/dados/conhecimento/relacao-oficiais-padrao.pdf) → nomes que o ACMS usa. Serve para mostrar quais
+# departamentos estão sem líder cadastrado.
 DEPARTAMENTOS_OFICIAIS = {
     "Mordomia Cristã": ("Mordomia Cristã",), "Ministério da Criança": ("Ministério da Criança", "CHILDREN'S MINISTRIES"),
     "Ministério dos Adolescentes": ("Ministério dos Adolescentes",),

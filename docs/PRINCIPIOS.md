@@ -134,7 +134,8 @@ O sistema deve ficar **mais inteligente que as regras escritas** e buscar melhor
    (pedido do pastor, 28/10/2026): consulta o Manual (edição 2025), cita capítulo e página, separa norma de
    recomendação e cruza com o distrito. As regras do código seguem o Manual (ex.: grupo não elege diáconos nem
    diaconisas — cap. 5, p. 42). A cada edição nova: reindexar (`python -m assessor.conhecimento.manual <pdf>`).
-   Documentos com nomes ou comentários sobre pessoas (ex.: sugestão de nomeações) ficam só no PC: deles se usa só
+   A estrutura de departamentos e cargos vem da "Relação de Oficiais Padrão" (em branco). Documentos com nomes
+   ou comentários sobre pessoas (ex.: nomeações preenchidas) ficam só no PC: deles se usa só
    a estrutura, nunca nomes nem comentários (nem no código, nem no Git, nem na IA).
 7. **Trocar de IA não apaga o que foi aprendido.** O conhecimento está no banco, nas regras e nos testes; o modelo
    de IA é uma peça trocável (`CLAUDE_MODELO`).
