@@ -6,10 +6,11 @@ nunca com uma simulação de funcionalidade.
 import re
 from calendar import monthrange
 
-from assessor import automacoes, automacoes_whatsapp, confirmacoes
+from assessor import alertas, alertas_whatsapp, automacoes, automacoes_whatsapp, confirmacoes
 from assessor.agenda import pausas
 from assessor.agentes import acompanhamento, agenda, comandos, institucional, membros, registro, resumo
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
+from assessor.comum import normalizar
 from assessor.config import get_settings
 from assessor.ia import custos, custos_whatsapp
 from assessor.ia.provedor import ProvedorIA
@@ -80,7 +81,9 @@ entrou e saiu no mês, anotar ideias e tarefas, mostrar os aniversariantes (com 
 e enviar a felicitação de aniversário a cada pessoa SÓ quando o pastor manda ("enviar 1"), responder perguntas
 sobre membros, cargos e igrejas (telefone, cargos, contagens, listas), registrar visitas feitas (com sigilo nos
 detalhes) e estudos bíblicos, dizer quem está há mais tempo sem visita, fazer o relatório pastoral do mês e gerar o relatório em PDF do
-distrito ou de uma igreja ("relatório do distrito em PDF", "relatório de Sertaneja em PDF").
+distrito ou de uma igreja ("relatório do distrito em PDF", "relatório de Sertaneja em PDF"), mostrar os alertas
+(metas, quedas, chamada da ES, dízimo, leituras atrasadas e falhas: "alertas", "alertas de Uraí") e ligar ou
+desligar cada tipo ("desligar alerta de queda").
 O que você AINDA NÃO faz: enviar outras mensagens ou e-mails para outras pessoas, guardar outros documentos. Se perguntarem se você faz algo dessa lista ou que não está
 em nenhuma das duas, diga com clareza que ainda não faz — nunca diga que faz algo que não está em "JÁ faz".
 
@@ -131,7 +134,9 @@ AJUDA = (
     "• *status* — ver se está tudo funcionando\n"
     "• *automações* — o que roda sozinho, a última execução e as falhas "
     "(*pausar automação resumo* / *retomar automação resumo* / *reexecutar resumo*)\n"
-    "• *custo da IA* — quanto a IA gastou hoje e no mês\n\n"
+    "• *custo da IA* — quanto a IA gastou hoje e no mês\n"
+    "• *alertas* / *alertas de Sertaneja* — metas, quedas, chamada da ES, dízimo, leituras e falhas "
+    "(*desligar alerta de queda* / *ligar alerta de queda*)\n\n"
     "🗣️ Pode falar do seu jeito, por texto ou áudio — os comandos acima são só exemplos.\n"
     "Quer me ensinar? \"*aprenda:* quando eu disser manda bala, é pra enviar todas\". "
     "Pra ver: \"o que você aprendeu?\""
@@ -239,6 +244,38 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
     return Resultado("aniversarios", aniversarios.semana(ctx.s, ctx.agora.date()), "pastoral")
 
 
+RE_ALERTAS = re.compile(r"^(ver |mostra |me mostra |quais (sao )?)?(os |meus )?alertas?( de hoje| do dia)?"
+                        r"(\s+(de|da|do|em|na|no)\s+(?P<onde>.+?))?\s*\??$")
+RE_MUDAR_ALERTA = re.compile(r"^(?P<acao>ligar|religar|ativar|desligar|desativar)\s+(o |os |a |as |todos (os )?)?"
+                             r"alertas?\b(?P<resto>.*)$")
+
+
+def _comando_alertas(texto: str, ctx: Contexto) -> Resultado | None:
+    """"alertas", "alertas de Sertaneja", "desligar alerta de queda", "ligar todos os alertas" (sem IA)."""
+    t = normalizar(texto).strip(" !.")
+    if m := RE_MUDAR_ALERTA.match(t):
+        codigos = alertas.identificar("todos" if re.search(r"\btod[oa]s\b", t) else m["resto"])
+        if not codigos:
+            return Resultado("alertas", "Qual alerta? Os tipos são: " + ", ".join(
+                f"{x.icone} {x.nome.lower()}" for x in alertas.TIPOS) + ". Ex.: *desligar alerta de queda*.")
+        ligar = m["acao"] in ("ligar", "religar", "ativar")
+        alertas.mudar(ctx.s, codigos, ligar)
+        nomes = ", ".join(alertas.POR_CODIGO[c].nome.lower() for c in codigos)
+        return Resultado("alertas", f"{'🔔 Liguei' if ligar else '🔕 Desliguei'} o alerta de {nomes}. "
+                                    + ("Ele volta a aparecer em *alertas* e no resumo da manhã." if ligar else
+                                       "Ele não aparece mais em *alertas* nem no resumo da manhã até você mandar "
+                                       "*ligar alerta de …*."))
+    if m := RE_ALERTAS.match(t):
+        igreja = None
+        if m["onde"] and m["onde"] not in ("distrito", "o distrito", "hoje"):
+            igreja, ambigua = liderancas.igreja_da_frase(ctx.s, m["onde"])
+            if igreja is None:
+                return Resultado("alertas", "Não achei essa igreja. Mande *alertas* para o distrito todo ou "
+                                            "*alertas de Sertaneja*, por exemplo.")
+        return Resultado("alertas", alertas_whatsapp.painel(alertas.dados_alertas(ctx.s, ctx.agora, igreja)))
+    return None
+
+
 def _comando_automacao(t: str, ctx: Contexto) -> Resultado | None:
     """Pausar, retomar ou reexecutar uma automação. Sem automação reconhecida, segue o fluxo normal."""
     if m := RE_PAUSAR_AUTO.match(t):
@@ -281,6 +318,8 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         if RE_IGNORAR.match(t):
             return institucional.ignorar(ctx, t)
         if (r := _comando_automacao(comandos._sem_acento(t), ctx)) is not None:
+            return r
+        if (r := _comando_alertas(texto, ctx)) is not None:
             return r
         # relatório em PDF ("relatório do distrito em PDF", "relatório de Uraí em PDF"): direto, sem IA
         if (relatorio := pedido_relatorio.responder(texto, ctx)) is not None:

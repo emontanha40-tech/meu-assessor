@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from assessor import auditoria, automacoes
+from assessor import alertas, auditoria, automacoes
 from assessor.agentes import acompanhamento, agenda, membros, registro
 from assessor.agentes.base import FUSO, Contexto
 from assessor.api import acesso
@@ -352,6 +352,11 @@ def relatorio_igreja(igreja_id: int, _=Depends(restrito("app.relatorio.igreja"))
 @router.get("/automacoes")
 def automacoes_painel(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
     return automacoes.dados_painel(s, agora())
+
+
+@router.get("/alertas")
+def alertas_ligados(igreja_id: int | None = None, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    return alertas.dados_alertas(s, agora(), _igreja(s, igreja_id))
 
 
 @router.get("/custos")

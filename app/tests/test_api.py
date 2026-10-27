@@ -244,3 +244,11 @@ def test_relatorio_em_pdf_e_restrito_e_fica_na_auditoria(cliente, segredo, fabri
     with fabrica() as s:
         acoes = {l.acao for l in s.scalars(select(LogAuditoria))}
     assert {"app.relatorio.distrito", "app.relatorio.igreja"} <= acoes
+
+
+def test_alertas_no_aplicativo(cliente, segredo):
+    assert cliente.get("/api/v1/alertas").status_code == 401
+    entrar(cliente, segredo)
+    r = cliente.get("/api/v1/alertas")
+    assert r.status_code == 200 and {t["codigo"] for t in r.json()["tipos"]} >= {"meta", "queda", "dizimo"}
+    assert cliente.get("/api/v1/alertas", params={"igreja_id": 999}).status_code == 404

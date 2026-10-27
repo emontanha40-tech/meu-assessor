@@ -132,13 +132,11 @@ function listaSemVisita(d, limite = 10) {
 // ---------------- telas ----------------
 async function telaPainel() {
   if (estado.igreja) return telaFicha(estado.igreja);
-  const [d, hoje, prox, sv] = await Promise.all([api("/distrito"), api("/aniversarios/hoje"),
-    api("/aniversarios/proximos?dias=7"), api("/sem-visita")]);
+  const [d, hoje, prox, sv, al] = await Promise.all([api("/distrito"), api("/aniversarios/hoje"),
+    api("/aniversarios/proximos?dias=7"), api("/sem-visita"), api("/alertas")]);
   const c = d.cadastro, fd = d.fidelidade?.dizimo;
   const freq = c.classes?.frequentes;
   const aniversariantesHoje = [...hoje.propostas, ...hoje.sem_celular, ...hoje.sem_whatsapp];
-  const alertas = d.igrejas.filter((i) => i.comunhao === 0 || i.presenca_es === 0)
-    .map((i) => `<p class="alerta">⚠️ ${esc(i.nome)}: comunhão ou presença na Escola Sabatina em 0% — provável chamada não lançada.</p>`).join("");
   $("#conteudo").innerHTML = `<div class="controles"><h1>Painel do distrito</h1>${botaoPdf("/relatorios/distrito.pdf")}</div>
     <div class="grade">
       ${kpi("Membros (ACMS)", n(c.membros), c.membros ? `${freq ?? 0} frequentes (${pctInt(freq ?? 0, c.membros)})` : "")}
@@ -147,7 +145,7 @@ async function telaPainel() {
       ${kpi("Dízimo regular (4+ meses)", fd?.total ? esc(pctInt(fd.regulares, fd.total)) : SEM, fd?.total ? `${fd.recorrentes} recorrentes · ${fd.sazonais} sazonais` : "")}
       ${kpi("Aniversariantes hoje", esc(aniversariantesHoje.length), hoje.pendentes ? `${hoje.pendentes} felicitações esperando você no grupo` : "")}
     </div>
-    ${alertas}
+    ${cartaoAlertas(al)}
     <div><h2>Igrejas</h2><div class="lista-igrejas">${d.igrejas.map((i) => `
       <button class="cartao" data-igreja="${i.id}"><h2>⛪ ${esc(i.nome)}</h2>
         <div class="num">${i.membros} membros · ${esc(pctInt(i.frequentes, i.membros))} frequentes</div>
@@ -191,7 +189,7 @@ async function telaIgrejas() {
 }
 
 async function telaFicha(id) {
-  const d = await api(`/igrejas/${id}`);
+  const [d, al] = await Promise.all([api(`/igrejas/${id}`), api(`/alertas?igreja_id=${Number(id)}`)]);
   const c = d.cadastro, cl = c.classes || {};
   const g = d.c1s1?.geral, b = d.bim?.geral;
   const indic = d.indicadores.map((i) => {
@@ -209,9 +207,7 @@ async function telaFicha(id) {
       ${kpi("Integrados", b?.pontos != null ? `${esc(b.pontos)} pts` : b?.nivel != null ? `nível ${esc(b.nivel)}` : SEM, b?.monte || "")}
       ${kpi("Novas gerações / batismos", c.membros ? `${c.novas_geracoes} / ${c.batizados_12m}` : SEM, "10 a 30 anos · batizados em 12 meses")}
     </div>
-    ${d.cruzamentos.map((x) => `<p class="alerta">${x.tipo === "frequentes_sem_engajar"
-      ? `🔎 ${x.frequentes} frequentes no ACMS e ${x.engajados} engajados no Power BI: cerca de ${x.falta} frequentes ainda não dizimaram 4 vezes em 12 meses.`
-      : `⚠️ ${x.indicador === "comunhao" ? "Comunhão" : "Missão"} em 0% com ${x.frequentes} frequentes: provável chamada da Escola Sabatina não lançada.`}</p>`).join("")}
+    ${cartaoAlertas(al)}
     <div class="cartao"><h2>Indicadores (Power BI)</h2>
       <p class="vazio">O que se repete nos dois boletins vale o mais atualizado${d.mais_atualizado ? `: ${ROTULO_BOLETIM[d.mais_atualizado.boletim]}` : ""}.</p>
       <div class="tabela-rolagem"><table><thead><tr><th>Indicador</th><th class="n">Valor</th><th class="n">Pessoas</th><th class="n">Pontos</th><th>Fonte</th></tr></thead>
@@ -396,9 +392,51 @@ async function telaIndicadores() {
   return d.referencias;
 }
 
+// ---------------- alertas e automações (etapa G) ----------------
+function cartaoAlertas(al) {
+  const desligados = al.tipos.filter((t) => !t.ligado).map((t) => t.nome.toLowerCase());
+  const nota = desligados.length ? `<p class="vazio">Desligados: ${esc(desligados.join(", "))}.</p>` : "";
+  if (!al.alertas.length) return `<div class="cartao"><h2>✅ Alertas</h2><p class="vazio">Nenhum alerta no momento.</p>${nota}</div>`;
+  const grupos = al.tipos.map((t) => {
+    const itens = al.alertas.filter((a) => a.tipo === t.codigo);
+    if (!itens.length) return "";
+    const onde = (a) => (a.escopo === "distrito" ? "Distrito: " : a.igreja && !al.igreja ? `${a.igreja}: ` : "");
+    return `<details class="grupo-alerta" ${["automacao", "leitura", "chamada_es"].includes(t.codigo) ? "open" : ""}>
+      <summary>${esc(t.icone)} ${esc(t.nome)} <span class="selo">${itens.length}</span></summary>
+      <ul>${itens.map((a) => `<li>${esc(onde(a))}${esc(a.texto.replace(/\*/g, ""))}</li>`).join("")}</ul></details>`;
+  }).join("");
+  return `<div class="cartao alerta-cartao"><h2>⚠️ Alertas (${al.alertas.length})</h2>${grupos}${nota}
+    <p class="vazio">Para ligar ou desligar um tipo, mande no grupo: "desligar alerta de queda".</p></div>`;
+}
+
+const STATUS_EXEC = { sucesso: "✅ deu certo", falha: "❌ falhou", em_andamento: "⏳ em andamento", pulado: "⏭️ pulou" };
+
+async function telaAutomacoes() {
+  const [au, cu, al] = await Promise.all([api("/automacoes"), api("/custos"), api("/alertas")]);
+  const linhasAuto = au.automacoes.map((a) => `<tr><td><strong>${esc(a.nome)}</strong><br><span class="vazio">${esc(a.objetivo)} · ${esc(a.frequencia)}</span></td>
+    <td>${a.ativa ? "▶️ ativa" : `⏸️ pausada${a.motivo_pausa ? ` (${esc(a.motivo_pausa)})` : ""}`}</td>
+    <td>${a.ultima ? `${esc(STATUS_EXEC[a.ultima.status] || a.ultima.status)}<br><span class="vazio">${esc(dataBR(a.ultima.inicio))} ${esc(hora(a.ultima.inicio))}</span>` : SEM}</td>
+    <td class="n">${a.falhas_hoje || ""}</td></tr>`).join("");
+  const usd = (v) => `US$ ${Number(v).toFixed(2).replace(".", ",")}`;
+  const brl = (v) => (cu.dolar_brl ? ` (≈ ${reais(v * cu.dolar_brl)})` : "");
+  $("#conteudo").innerHTML = `<h1>⚙️ Automações</h1>
+    <div class="cartao"><h2>O que roda sozinho</h2><div class="tabela-rolagem"><table class="quebra">
+      <thead><tr><th>Automação</th><th>Situação</th><th>Última execução</th><th class="n">Falhas hoje</th></tr></thead>
+      <tbody>${linhasAuto}</tbody></table></div>
+      <p class="vazio">Cada uma tenta até ${au.max_tentativas} vezes por dia. Pelo grupo: "pausar automação resumo", "retomar automação resumo", "reexecutar resumo".</p></div>
+    <div class="grade-2">
+      <div class="cartao"><h2>🔔 Alertas</h2><ul class="lista-simples">${al.tipos.map((t) => `<li>${t.ligado ? "🔔" : "🔕"} ${esc(t.icone)} <strong>${esc(t.nome)}</strong> — ${esc(t.descricao)}</li>`).join("")}</ul>
+        <p class="vazio">Os alertas são calculados na hora e também saem no resumo da manhã. Ligar ou desligar: "ligar alerta de queda" / "desligar alerta de queda" no grupo.</p></div>
+      <div class="cartao"><h2>💲 Custo da IA</h2>
+        ${kpi("Hoje", esc(usd(cu.hoje.custo_usd)), `${cu.hoje.chamadas} chamadas${brl(cu.hoje.custo_usd)}`)}
+        ${kpi("No mês", esc(usd(cu.mes.custo_usd)), `${cu.mes.chamadas} chamadas · ${cu.mes.minutos_audio} min de áudio${brl(cu.mes.custo_usd)}`)}
+        ${fonte(`registro do próprio assessor${cu.registrando_desde ? `, desde ${dataBR(cu.registrando_desde)}` : ""} (preços de referência)`)}</div>
+    </div>`;
+}
+
 // ---------------- navegação ----------------
 const TELAS = { painel: telaPainel, igrejas: telaIgrejas, membros: telaMembros, aniversarios: telaAniversarios, visitas: telaVisitas,
-  agenda: telaAgenda, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
+  agenda: telaAgenda, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
 const nomeIgreja = (id) => estado.igrejas.find((i) => String(i.id) === String(id))?.nome || "";
 
 function escolherIgreja(id) {

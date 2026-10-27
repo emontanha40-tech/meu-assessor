@@ -157,3 +157,12 @@ tr.clicavel:hover td { background: rgba(200, 162, 74, .08); }
   .grade-2 { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .menu { transition: none; } }
+
+/* alertas (etapa G) */
+.alerta-cartao { border-left: 4px solid var(--atencao); }
+.grupo-alerta { border-top: 1px solid var(--linha); padding: 6px 0; }
+.grupo-alerta summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.grupo-alerta ul, .lista-simples { margin: 4px 0 4px 18px; padding: 0; }
+.grupo-alerta li, .lista-simples li { margin: 4px 0; overflow-wrap: anywhere; }
+table.quebra td { white-space: normal; }
+table.quebra td:first-child { min-width: 220px; }

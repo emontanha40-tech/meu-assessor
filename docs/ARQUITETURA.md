@@ -140,6 +140,7 @@ Meses (`MESES`, `mes_extenso`, `mes_curto`), porcentagem (`pct`), normalização
 | registro, financas | Registros e finanças pessoais (`registro.py`, planilha Google) | ✅ |
 | pastoral, indicadores | Membros, igrejas, indicadores, fidelidade e ES (`membros.py`) | ✅ |
 | acompanhamento | Visitas e estudos bíblicos, detalhe sigiloso cifrado (`acompanhamento.py`) | ✅ |
+| alertas | Alertas por igreja, ligar/desligar (`alertas.py`, `alertas_whatsapp.py`) | ✅ |
 | relatorio_pdf | Relatório em PDF do distrito e por igreja (`relatorios/pedido.py`, `relatorios/pdf.py`) | ✅ |
 | pesquisa, comunicacao, outros | ainda não construídos | responde com o estado real |
 
@@ -154,6 +155,16 @@ Só números agregados, nunca nomes de pessoas ou valores; fonte e data no rodap
 sem IA (`relatorios/pedido.py`: precisa citar "relatório" e "PDF"; igreja por nome ou apelido), enviado por
 `processamento.enviar_documento` (Evolution `sendMedia`). No app: `GET /api/v1/relatorios/distrito.pdf` e
 `/relatorios/igreja/{id}.pdf`, restritos (trazem a fidelidade por igreja) e auditados.
+
+## Alertas (etapa G)
+
+`alertas.py` calcula na hora, sem rotina nova: falha de automação (só se a última tentativa falhou), leitura do
+Power BI atrasada, abaixo da meta (na igreja, comparada com a meta do distrito), queda no mês, chamada da ES não
+lançada e frequentes sem dízimo regular — por igreja. Cada tipo liga/desliga pelo grupo (preferência
+`alerta:<tipo>`; sem preferência = ligado). **Regra do pastor (26/10/2026): o WhatsApp é curto** —
+`alertas_whatsapp.py` mostra uma linha por tipo dizendo onde está ("distrito e 7 igrejas"); o texto completo
+fica no app (`GET /api/v1/alertas`, quadro no Painel e na ficha da igreja, tela Automações). O resumo da manhã
+traz as mesmas linhas curtas.
 
 ## Regras de segurança aplicadas por desenho
 
