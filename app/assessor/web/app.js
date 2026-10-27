@@ -488,6 +488,52 @@ async function telaAutomacoes() {
     </div>`;
 }
 
+// ---------------- Comissão de nomeações ----------------
+async function telaNomeacoes() {
+  const id = estado.igreja || sessionStorage.getItem("nomeacoes_igreja") || String(estado.igrejas[0]?.id || "");
+  if (!id) { $("#conteudo").innerHTML = `<h1>🗳️ Nomeações</h1><p class="cartao vazio">Sem dados: nenhuma igreja no cadastro.</p>`; return null; }
+  const d = await api(`/nomeacoes/${Number(id)}`);
+  const opcoes = estado.igrejas.map((i) => `<option value="${i.id}" ${String(i.id) === String(id) ? "selected" : ""}>${esc(i.nome)}</option>`).join("");
+  const tipo = d.igreja.tipo === "grupo" ? "grupo" : "igreja organizada";
+  const ocupantes = (c) => c.vago ? `<span class="baixo">vago</span>` : c.ocupantes.map((o) => `${esc(o.nome)}${o.outra_igreja ? ` <span class="vazio">(${esc(o.outra_igreja)})</span>` : ""}${o.frequente ? "" : ` <span class="medio">não frequente</span>`}`).join("<br>");
+  const secoes = d.secoes.map((s) => `<div class="cartao"><h2>${esc(s.secao)}</h2><div class="tabela-rolagem"><table class="quebra">
+    <thead><tr><th>Departamento</th><th>Cargo</th><th>Ocupante atual (ACMS)</th></tr></thead><tbody>
+    ${s.departamentos.map((dep) => dep.cargos.map((c, n) => `<tr><td>${n === 0 ? `<strong>${esc(dep.departamento)}</strong>` : ""}</td><td>${esc(c.cargo)}</td><td>${ocupantes(c)}</td></tr>`).join("")).join("")}
+    </tbody></table></div></div>`).join("");
+  const at = d.atencao;
+  $("#conteudo").innerHTML = `<div class="controles"><h1>🗳️ Nomeações</h1>
+      <label>Igreja<select id="nom-igreja">${opcoes}</select></label>
+      ${botaoPdf(`/relatorios/nomeacoes/${Number(id)}.pdf`)}</div>
+    <p class="vazio">Ponto de partida para a comissão de nomeações: os cargos da Relação de Oficiais Padrão, quem ocupa cada um hoje no ACMS e o que está vago. Só consulta: nada é votado nem alterado aqui.</p>
+    <div class="grade">
+      ${kpi("Cargos com ocupante", `${d.preenchidos}/${d.total}`, tipo)}
+      ${kpi("Vagos", esc(d.vagos.length), "segundo o ACMS")}
+      ${kpi("Acumulam cargos", esc(at.acumulo.length), `${4}+ cargos`)}
+    </div>
+    <div class="cartao alerta-cartao"><h2>Pontos de atenção</h2>
+      ${at.acumulo.length ? `<p><strong>Acumulam cargos:</strong> ${at.acumulo.map((a) => `${esc(a.nome)} (${a.cargos.length})`).join(", ")}</p>` : ""}
+      ${at.nao_frequentes.length ? `<p><strong>Líderes não frequentes no ACMS:</strong> ${esc(at.nao_frequentes.join(", "))}</p>` : ""}
+      <ul class="lista-simples">${d.manual.map((m) => `<li><strong>${esc(m.tema)}:</strong> ${esc(m.texto)} <span class="vazio">(Manual, p. ${esc(m.paginas.join(", "))})</span></li>`).join("")}</ul>
+      <button class="botao-claro" id="nom-fidelidade" type="button">🔒 Fidelidade dos líderes</button>
+      <div id="nom-fid"></div>
+      <p class="vazio">Fora do ACMS (preencher na comissão): ${esc(d.fora_do_acms)}.</p></div>
+    ${secoes}
+    ${fonte(d.fonte)}`;
+  $("#nom-igreja").addEventListener("change", (e) => { sessionStorage.setItem("nomeacoes_igreja", e.target.value); estado.igreja ? escolherIgreja(e.target.value) : mostrar(); });
+  $("#nom-fidelidade").addEventListener("click", async () => {
+    try {
+      const f = await api(`/nomeacoes/${Number(id)}/fidelidade`);
+      $("#nom-fid").innerHTML = `<div class="tabela-rolagem"><table><thead><tr><th>Líder</th><th class="n">Meses com dízimo (12)</th><th>Categoria</th></tr></thead><tbody>
+        ${f.lideres.map((l) => `<tr><td>${esc(l.nome)}</td><td class="n ${l.meses < 4 ? "baixo" : ""}">${esc(l.meses)}</td><td>${esc(l.categoria)}</td></tr>`).join("")}</tbody></table></div>
+        <p class="vazio">${esc(f.nota)} Período: ${esc(f.periodo || "sem dados")}.</p>`;
+    } catch (e) {
+      if (e instanceof PrecisaEntrar) return mostrarLogin();
+      $("#nom-fid").innerHTML = `<p class="alerta">${esc(e.message)}</p>`;
+    }
+  });
+  return null;
+}
+
 // ---------------- Meu Secretário: especialista no Manual da Igreja ----------------
 // As conversas ficam só na memória da página (nada guardado no navegador).
 const conversaSecretario = [];
@@ -549,7 +595,7 @@ async function telaSecretario() {
 
 // ---------------- navegação ----------------
 const TELAS = { painel: telaPainel, igrejas: telaIgrejas, membros: telaMembros, aniversarios: telaAniversarios, visitas: telaVisitas,
-  agenda: telaAgenda, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
+  agenda: telaAgenda, nomeacoes: telaNomeacoes, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
 const nomeIgreja = (id) => estado.igrejas.find((i) => String(i.id) === String(id))?.nome || "";
 
 function escolherIgreja(id) {

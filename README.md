@@ -94,6 +94,8 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - fidelidade (🔒): "fidelidade de Uraí", "dizimistas recorrentes, sazonais e pontuais", "a Maria dizima?"
 - Escola Sabatina: "presença na ES por igreja", "o Pedro vem à ES?" (🔒), "quem devo reclassificar"
 - visitas e estudos: "visitei a família Silva hoje", "quem está sem visita em Sertaneja"
+- 🗳️ Comissão de nomeações: "nomeações", "nomeações de Sertaneja" (resumo; no app, quadro completo, fidelidade
+  dos líderes 🔒 e a Relação de Oficiais em PDF já preenchida com os ocupantes atuais)
 - 📘 Meu Secretário (especialista no Manual da Igreja): "Meu secretário, grupo pode ter diaconisa?", "o que o manual
   diz sobre transferência?" (resposta com a página; também na aba do app); "manual comissão de nomeações" = só trechos
 - itinerário: "meu itinerário de novembro", "itinerário da semana que vem" (por semana e dia)

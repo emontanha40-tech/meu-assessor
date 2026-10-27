@@ -4,6 +4,8 @@ Agentes ainda não construídos respondem com o estado real (etapa do roadmap),
 nunca com uma simulação de funcionalidade.
 """
 import re
+
+from sqlalchemy import select
 from calendar import monthrange
 
 from assessor import alertas, alertas_whatsapp, automacoes, automacoes_whatsapp, confirmacoes
@@ -136,6 +138,7 @@ AJUDA = (
     "(*pausar automação resumo* / *retomar automação resumo* / *reexecutar resumo*)\n"
     "• *custo da IA* — quanto a IA gastou hoje e no mês\n"
     "• 📘 *Meu secretário, …* — pergunte qualquer coisa do Manual da Igreja (resposta com a página)\n"
+    "• 🗳️ *nomeações* / *nomeações de Sertaneja* — quadro da comissão de nomeações (vagos, acúmulos, Manual)\n"
     "• *manual comissão de nomeações* — só os trechos do Manual, grátis\n"
     "• *alertas* / *alertas de Sertaneja* — metas, quedas, chamada da ES, dízimo, leituras e falhas "
     "(*desligar alerta de queda* / *ligar alerta de queda*)\n\n"
@@ -283,6 +286,25 @@ def _comando_manual(texto: str, ia: ProvedorIA | None = None, s=None) -> Resulta
     return Resultado("manual", secretario.texto_whatsapp(secretario.responder(pergunta, ia, s)), "secretario")
 
 
+RE_NOMEACOES = re.compile(r"^(quadro (de |das )?)?nomeac(ao|oes)( 20\d\d)?(\s+(de|da|do|em|na|no))?(\s+(?P<onde>.+))?$")
+
+
+def _comando_nomeacoes(texto: str, ctx: Contexto) -> Resultado | None:
+    """"nomeações de Sertaneja" / "nomeações": o quadro da comissão de nomeações, curto (sem IA)."""
+    from assessor.models import Igreja
+    from assessor.pastoral import nomeacoes
+    t = normalizar(texto).strip(" ?!.")
+    if not (m := RE_NOMEACOES.match(t)):
+        return None
+    if m["onde"] and m["onde"] not in ("distrito", "o distrito"):
+        igreja, _ = liderancas.igreja_da_frase(ctx.s, m["onde"])
+        if igreja is None:
+            return Resultado("nomeacoes", "Não achei essa igreja. Ex.: *nomeações de Sertaneja* ou *nomeações*.")
+        return Resultado("nomeacoes", nomeacoes.texto_quadro(nomeacoes.dados_quadro(ctx.s, igreja)), "membros")
+    quadros = [nomeacoes.dados_quadro(ctx.s, i) for i in ctx.s.scalars(select(Igreja).order_by(Igreja.nome))]
+    return Resultado("nomeacoes", nomeacoes.texto_distrito(quadros), "membros")
+
+
 def _comando_alertas(texto: str, ctx: Contexto) -> Resultado | None:
     """"alertas", "alertas de Sertaneja", "desligar alerta de queda", "ligar todos os alertas" (sem IA)."""
     t = normalizar(texto).strip(" !.")
@@ -355,6 +377,8 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         if (r := _comando_automacao(comandos._sem_acento(t), ctx)) is not None:
             return r
         if (r := _comando_alertas(texto, ctx)) is not None:
+            return r
+        if (r := _comando_nomeacoes(texto, ctx)) is not None:  # quadro da comissão de nomeações (sem IA)
             return r
         # itinerário ("meu itinerário de novembro", "roteiro da semana que vem"): só o período pedido, sem IA
         if (r := itinerario.responder(texto, ctx)) is not None:

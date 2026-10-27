@@ -354,6 +354,30 @@ def automacoes_painel(_=Depends(sessao_valida), s: Session = Depends(banco)) -> 
     return automacoes.dados_painel(s, agora())
 
 
+# ---------------- comissão de nomeações ----------------
+
+@router.get("/nomeacoes/{igreja_id}")
+def nomeacoes_quadro(igreja_id: int, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    from assessor.pastoral import nomeacoes
+    return nomeacoes.dados_quadro(s, _igreja(s, igreja_id))
+
+
+@router.get("/nomeacoes/{igreja_id}/fidelidade")
+def nomeacoes_fidelidade(igreja_id: int, _=Depends(restrito("app.nomeacoes.fidelidade")),
+                         s: Session = Depends(banco)) -> dict:
+    from assessor.pastoral import nomeacoes
+    return nomeacoes.dados_fidelidade_lideres(s, _igreja(s, igreja_id))
+
+
+@router.get("/relatorios/nomeacoes/{igreja_id}.pdf")
+def relatorio_nomeacoes(igreja_id: int, _=Depends(sessao_valida), s: Session = Depends(banco)) -> Response:
+    from assessor.comum import normalizar
+    from assessor.pastoral import nomeacoes
+    ig = _igreja(s, igreja_id)
+    return _pdf(pdf.pdf_nomeacoes(nomeacoes.dados_quadro(s, ig)),
+                f"relacao-oficiais-{normalizar(ig.nome).replace(' ', '-')}-{agora().date().isoformat()}.pdf")
+
+
 # ---------------- Meu Secretário (especialista no Manual da Igreja) ----------------
 
 class Pergunta(BaseModel):

@@ -155,7 +155,9 @@ class _Pdf(FPDF):
         self.ln(altura + 4)
         self.set_text_color(31, 41, 55)
 
-    def tabela(self, cabecalho: list[str], linhas: list[list[str]], larguras: list[float]):
+    def tabela(self, cabecalho: list[str], linhas: list[list[str]], larguras: list[float], texto: bool = False):
+        """texto=True: todas as colunas à esquerda (listas de nomes); senão, números à direita."""
+        self._alinhar_texto = texto
         self._cabecalho_tabela(cabecalho, larguras)
         for n, linha in enumerate(linhas):
             if self.get_y() > 268:
@@ -163,7 +165,7 @@ class _Pdf(FPDF):
                 self._cabecalho_tabela(cabecalho, larguras)  # a tabela continua com o cabeçalho
             self.set_fill_color(*((248, 249, 251) if n % 2 else (255, 255, 255)))
             for i, (valor, w) in enumerate(zip(linha, larguras)):
-                self.cell(w, 5.6, _t(valor), fill=True, align="L" if i == 0 else "R")
+                self.cell(w, 5.6, _t(valor), fill=True, align="L" if i == 0 or self._alinhar_texto else "R")
             self.ln()
         self.ln(2)
 
@@ -172,7 +174,8 @@ class _Pdf(FPDF):
         self.set_fill_color(*MARINHO)
         self.set_text_color(255, 255, 255)
         for c, w in zip(cabecalho, larguras):
-            self.cell(w, 6, _t(c), border=0, fill=True, align="L" if c == cabecalho[0] else "R")
+            self.cell(w, 6, _t(c), border=0, fill=True,
+                      align="L" if c == cabecalho[0] or getattr(self, "_alinhar_texto", False) else "R")
         self.ln()
         self.set_font("Helvetica", "", 8.5)
         self.set_text_color(31, 41, 55)
@@ -404,3 +407,35 @@ def nome_arquivo(d: dict) -> str:
         return f"relatorio-distrito-{dia}.pdf"
     from assessor.comum import normalizar
     return f"relatorio-{normalizar(d['ficha']['igreja']['nome']).replace(' ', '-')}-{dia}.pdf"
+
+
+def pdf_nomeacoes(d: dict) -> bytes:
+    """Relação de Oficiais já preenchida com quem ocupa cada cargo hoje no ACMS, com espaço para o indicado.
+    Ponto de partida para a comissão de nomeações; não substitui o voto da igreja."""
+    ig = d["igreja"]
+    rotulo = "grupo" if ig["tipo"] == "grupo" else "igreja organizada"
+    pdf = _Pdf(f"Relação de Oficiais — {ig['nome']}", f"Ponto de partida para a comissão de nomeações · {rotulo} · "
+               f"gerado em {datetime.now(FUSO):%d/%m/%Y}",
+               "Fonte: cargos atuais do ACMS, Relação de Oficiais Padrão e Manual da Igreja 2025. Documento de "
+               "trabalho da comissão: não substitui o voto da igreja.")
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.paragrafo(f"{d['preenchidos']} de {d['total']} cargos com ocupante no ACMS · {len(d['vagos'])} vagos. "
+                  "A última coluna fica em branco para a comissão anotar o nome indicado.", 9.5)
+    for sec in d["secoes"]:
+        pdf.secao(sec["secao"])
+        linhas = []
+        for dep in sec["departamentos"]:
+            for c in dep["cargos"]:
+                nomes = [o["nome"] for o in c["ocupantes"]]
+                atual = ", ".join(nomes) if nomes else "(vago)"
+                if len(atual) > 42:
+                    atual = atual[:38].rsplit(",", 1)[0] + f" +{len(nomes) - len(atual[:38].split(','))}"
+                linhas.append([dep["departamento"][:30], c["cargo"][:28], atual, "____________________"])
+        pdf.tabela(["Departamento", "Cargo", "Ocupante atual (ACMS)", "Indicado(a)"], linhas, [46, 42, 60, 34],
+                   texto=True)
+    pdf.secao("Pontos do Manual da Igreja para a comissão")
+    for m in d["manual"]:
+        pdf.paragrafo(f"- {m['tema']}: {m['texto']} (p. {', '.join(map(str, m['paginas']))})", 9)
+    pdf.paragrafo(f"Fora do ACMS (preencher na comissão): {d['fora_do_acms']}.", 8, CINZA)
+    return bytes(pdf.output())

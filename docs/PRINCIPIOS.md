@@ -110,6 +110,7 @@ Quando outros pastores usarem, **cada um enxerga só o próprio distrito**:
 | Comandos sem IA (atalhos, itinerário, alertas, liderança, PDF) | `agentes/coordenador.py`, `agentes/itinerario.py`, `alertas.py`, `pastoral/liderancas.py`, `relatorios/` |
 | O que o pastor ensina (instruções, apelidos) | tabela `preferencia` (`agentes/comandos.py`) |
 | Formatos curtos do WhatsApp | arquivos `*_whatsapp.py` |
+| **Comissão de nomeações** (quadro, vagos, acúmulos, Manual, PDF da Relação) | `app/assessor/pastoral/nomeacoes.py`; aba 🗳️ no app; "nomeações de Sertaneja" no WhatsApp |
 | **Meu Secretário** (especialista no Manual, WhatsApp e aba do app) | `app/assessor/conhecimento/secretario.py`; rota `POST /api/v1/secretario`; aba 📘 no app |
 | Manual da Igreja (base de consulta, especialista) | `app/assessor/conhecimento/manual.py`; PDF e índice em `app/dados/conhecimento/` (fora do Git) |
 | Tipo da igreja (organizada/grupo), essenciais, lista oficial de departamentos | `app/assessor/pastoral/igrejas.py`, `pastoral/liderancas.py` |

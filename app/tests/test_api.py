@@ -268,3 +268,22 @@ def test_meu_secretario_no_aplicativo(cliente, segredo, monkeypatch, tmp_path):
     assert r.status_code == 200 and "ainda não foi preparado" in r.json()["resposta"]  # sem o Manual neste teste
     assert cliente.post("/api/v1/secretario", json={"pergunta": "a"}).status_code == 422
     manual._carregar.cache_clear()
+
+
+def test_nomeacoes_no_aplicativo(cliente, segredo, fabrica):
+    with fabrica() as s:
+        sert = s.scalar(select(Igreja))
+    assert cliente.get(f"/api/v1/nomeacoes/{sert.id}").status_code == 401
+    entrar(cliente, segredo)
+    r = cliente.get(f"/api/v1/nomeacoes/{sert.id}")
+    assert r.status_code == 200 and r.json()["igreja"]["nome"] == "Sertaneja" and r.json()["total"] > 0
+    pdf_r = cliente.get(f"/api/v1/relatorios/nomeacoes/{sert.id}.pdf")
+    assert pdf_r.status_code == 200 and pdf_r.content.startswith(b"%PDF")
+    assert cliente.get(f"/api/v1/nomeacoes/{sert.id}/fidelidade").status_code == 200  # acabou de entrar
+    with fabrica() as s:
+        se = s.scalar(select(SessaoApp))
+        se.confirmado_em = datetime.now(FUSO) - timedelta(minutes=11)
+        s.commit()
+    assert cliente.get(f"/api/v1/nomeacoes/{sert.id}/fidelidade").status_code == 403  # 🔒 pede o código
+    with fabrica() as s:
+        assert "app.nomeacoes.fidelidade" in {l.acao for l in s.scalars(select(LogAuditoria))}
