@@ -85,10 +85,12 @@ def test_fidelidade_dos_lideres_e_restrita_e_so_meses(s):
 
 def test_whatsapp_curto_e_sem_fidelidade(s):
     r = coordenar("nomeações de Sertaneja", None, Contexto(s=s)).resposta
-    assert r.startswith("🗳️ *Nomeações — Sertaneja* (igreja organizada)") and len(r.splitlines()) <= 8
-    assert "👥 Acumulam cargos: Ana (4)" in r and "meses" not in r  # fidelidade individual só no app, com código
+    # curto, com espaço e organizado (regra do pastor): blocos separados por linha em branco, um item por linha
+    assert r.startswith("🗳️ *Nomeações 2026 — Sertaneja*\n\n✅ ") and "cargos sem ninguém no ACMS" in r
+    assert "👥 *Com muitos cargos*\n• Ana — 4" in r and ";" not in r and "meses" not in r
+    assert max(len(l) for l in r.splitlines()) <= 60  # nada de linha comprida e grudada
     r = coordenar("nomeações", None, Contexto(s=s)).resposta
-    assert "• Uraí (grupo):" in r and "• Sertaneja (igreja):" in r
+    assert "• Uraí: " in r and "• Sertaneja: " in r
     assert "Não achei essa igreja" in coordenar("nomeações de Marte", None, Contexto(s=s)).resposta
 
 

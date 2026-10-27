@@ -36,6 +36,9 @@ IA ou pessoa que trabalhe neles. Quando uma regra daqui conflitar com outra cois
   Ancionato/Diretoria do grupo é o cargo certo e aparece como "Diretoria do grupo".
 
 **WhatsApp curto, detalhes no app**
+- **Formato de toda resposta no WhatsApp** (regra do pastor, 28/10/2026): curta, **com espaço e organizada** —
+  blocos separados por linha em branco, um item por linha com "•", título em *negrito*; nada de lista longa
+  grudada com ";" nem linha comprida. Em dúvida, menos: o detalhe vai para o app.
 - O WhatsApp é para agenda, rotina, coisas rápidas e o que o pastor definir. Até ~15 linhas por resposta; lista
   grande vira resumo + "📱 detalhes no app Pastor One". Sem textos grudados, sem "@", sem repetir o lugar.
 - Itinerário: só o período pedido, numerado por semana ("1ª semana · 01/11 a 07/11") e por dia.

@@ -217,32 +217,24 @@ def dados_fidelidade_lideres(s: Session, igreja: Igreja) -> dict:
 
 
 # ---------------- WhatsApp (curto: o quadro completo fica no app) ----------------
-
-MAX_VAGOS = 8
-
+# Regra do pastor (28/10/2026): curto, com espaço e organizado — blocos separados por linha em branco, um item por
+# linha. A lista de cargos vagos, os pontos do Manual e a fidelidade ficam no app.
 
 def texto_quadro(d: dict) -> str:
     ig = d["igreja"]
-    rotulo = "grupo" if ig["tipo"] == "grupo" else "igreja organizada"
-    linhas = [f"🗳️ *Nomeações — {ig['nome']}* ({rotulo})",
-              f"✅ {d['preenchidos']} de {d['total']} cargos com ocupante no ACMS · ⚠️ {len(d['vagos'])} vagos"]
-    if d["vagos"]:
-        mais = f" … e mais {len(d['vagos']) - MAX_VAGOS}" if len(d["vagos"]) > MAX_VAGOS else ""
-        linhas.append("Vagos: " + "; ".join(d["vagos"][:MAX_VAGOS]) + mais)
+    blocos = [f"🗳️ *Nomeações 2026 — {ig['nome']}*" + (" (grupo)" if ig["tipo"] == "grupo" else ""),
+              f"✅ {d['preenchidos']} cargos com alguém\n⚠️ {len(d['vagos'])} cargos sem ninguém no ACMS"]
     if d["atencao"]["acumulo"]:
-        linhas.append("👥 Acumulam cargos: " + ", ".join(f"{a['nome'].split()[0]} ({len(a['cargos'])})"
-                                                       for a in d["atencao"]["acumulo"]))
+        blocos.append("👥 *Com muitos cargos*\n" + "\n".join(f"• {a['nome'].split()[0]} — {len(a['cargos'])}"
+                                                             for a in d["atencao"]["acumulo"]))
     if d["atencao"]["nao_frequentes"]:
-        linhas.append("🔎 Líderes não frequentes no ACMS: " + ", ".join(d["atencao"]["nao_frequentes"]))
-    linhas.append("📖 Manual: " + " · ".join(f"{m['tema'].lower()} (p. {', '.join(map(str, m['paginas']))})"
-                                            for m in d["manual"]))
-    linhas.append("📱 Quadro completo, fidelidade dos líderes 🔒 e a Relação em PDF no app (aba Nomeações).")
-    return "\n".join(linhas)
+        blocos.append("🔎 *Líderes não frequentes*\n" + "\n".join(f"• {n}" for n in d["atencao"]["nao_frequentes"]))
+    blocos.append("📱 Lista completa no app (aba Nomeações)")
+    return "\n\n".join(blocos)
 
 
 def texto_distrito(quadros: list[dict]) -> str:
-    linhas = ["🗳️ *Nomeações — distrito* (cargos com ocupante no ACMS)"]
-    linhas += [f"• {d['igreja']['nome']} ({'grupo' if d['igreja']['tipo'] == 'grupo' else 'igreja'}): "
-               f"{d['preenchidos']}/{d['total']} · {len(d['vagos'])} vagos" for d in quadros]
-    linhas.append("Uma igreja só: *nomeações de Sertaneja*. 📱 Quadro completo no app (aba Nomeações).")
-    return "\n".join(linhas)
+    linhas = "\n".join(f"• {d['igreja']['nome']}: {d['preenchidos']} com alguém · {len(d['vagos'])} sem ninguém"
+                       for d in quadros)
+    return (f"🗳️ *Nomeações 2026 — distrito*\n\n{linhas}\n\n"
+            "Uma igreja: *nomeações de Sertaneja*\n📱 Lista completa no app (aba Nomeações)")

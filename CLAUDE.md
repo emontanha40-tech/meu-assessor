@@ -34,6 +34,7 @@ Leia `docs/PRINCIPIOS.md` antes de mudar comportamento. Em resumo:
 - **Cérebro e corpo**: Meu Assessor é o cérebro (IA, automações, dados, WhatsApp); Pastor One é o corpo, que mostra
   tudo o que está no cérebro pela API `/api/v1` (sem segundo banco, sem segundo cérebro).
 - **WhatsApp curto, detalhes no app**: até ~15 linhas; lista grande vira resumo + "📱 detalhes no app".
+  Formato: blocos separados por linha em branco, um item por linha com "•", nada grudado com ";".
 - **Independente do distrito**: nada preso ao distrito atual no código. Identidade em `DISTRITO_NOME`,
   `ASSOCIACAO_NOME`, `ASSOCIACAO_SIGLA`, `CIDADE`, `ESTADO`; igrejas, apelidos e dados vêm do banco. Toda regra nova
   precisa funcionar com qualquer lista de igrejas. No produto, cada pastor enxerga só o próprio distrito.
