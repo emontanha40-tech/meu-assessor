@@ -231,13 +231,39 @@ def dados_por_cargo(s: Session, cargos: list[str], deptos: list[str], igreja_id:
     por_pessoa: dict[int, list[Lider]] = {}
     for l in s.scalars(q.order_by(Lider.departamento, Lider.cargo)):
         por_pessoa.setdefault(l.membro_id, []).append(l)
+    from assessor.pastoral import liderancas
+    tipos = {i.id: i.tipo for i in s.scalars(select(Igreja))}  # igreja organizada ou grupo (do ACMS)
+    d["tipo_igreja"] = tipos.get(igreja_id, "") if igreja_id else ""
     for mid in sorted(por_pessoa, key=lambda mid: normalizar_titulo(s.get(Membro, mid).nome)):
         m = s.get(Membro, mid)
-        d["pessoas"].append({
-            "id": m.id, "nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id), "whatsapp": m.wa_destino or None,
-            "cargos": [{"cargo": l.cargo, "departamento": l.departamento,
-                        "outra_igreja": _nome_igreja(s, l.igreja_id) if l.igreja_id != m.igreja_id else None}
-                       for l in por_pessoa[mid]]})
+        cargos, vistos = [], set()
+        for l in sorted(por_pessoa[mid], key=lambda l: liderancas.ordem_departamento(
+                liderancas.rotulo_departamento(l.departamento, tipos.get(l.igreja_id, "")))):
+            tipo = tipos.get(l.igreja_id, "")
+            cargo, dep = liderancas.rotulo_cargo(l.cargo), liderancas.rotulo_departamento(l.departamento, tipo)
+            if (cargo, dep) in vistos:  # o mesmo cargo repetido no ACMS aparece uma vez
+                continue
+            vistos.add((cargo, dep))
+            cargos.append({"cargo": cargo, "departamento": dep, "cargo_acms": l.cargo,
+                           "departamento_acms": l.departamento or "", "tipo_igreja": tipo,
+                           "outra_igreja": _nome_igreja(s, l.igreja_id) if l.igreja_id != m.igreja_id else None})
+        d["pessoas"].append({"id": m.id, "nome": m.nome, "igreja": _nome_igreja(s, m.igreja_id),
+                             "whatsapp": m.wa_destino or None, "cargos": cargos})
+    # por categoria (departamento do ACMS), na ordem dos departamentos centrais da igreja
+    grupos: dict[str, list] = {}
+    for p in d["pessoas"]:
+        for c in p["cargos"]:
+            lista = grupos.setdefault(c["departamento"], [])
+            mesma = next((x for x in lista if x["id"] == p["id"]), None)
+            if mesma is not None:  # dois cargos no mesmo departamento: uma linha, os cargos juntos
+                mesma["cargo"] += f", {c['cargo']}"
+                continue
+            lista.append({**{k: p[k] for k in ("id", "nome", "igreja", "whatsapp")},
+                          "cargo": c["cargo"], "outra_igreja": c["outra_igreja"]})
+    d["por_departamento"] = [{"departamento": dep, "pessoas": grupos[dep]}
+                             for dep in sorted(grupos, key=liderancas.ordem_departamento)]
+    d["todos"] = todos
+    d["avisos"] = liderancas.avisos_acms(d["pessoas"], todos, d["onde"], d["tipo_igreja"])
     return d
 
 

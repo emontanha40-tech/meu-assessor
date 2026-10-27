@@ -66,6 +66,66 @@ OUTRO_ASSUNTO = (r"\b(aniversari\w*|fidelidade|dizim\w*|ofert\w*|visit\w*|agenda
 CARGOS_DIRETOR = ("Diretor", "Diretor(a)", "Líder", "Coordenador(a)")
 
 
+# ---------------- nomes do ACMS: português, um jeito só de escrever (o original fica no dado) ----------------
+# Pedido do pastor (27/10/2026): liderança sempre com o departamento certo do ACMS, por categoria, sem termo em
+# inglês nem cargo escrito de dois jeitos. Nome novo que aparecer no ACMS e não estiver aqui sai como veio.
+ROTULO_DEPARTAMENTO = {"CHILDREN'S MINISTRIES": "Ministério da Criança", "WOMEN'S MINISTRIES": "Ministério da Mulher",
+                       "YOUTH MINISTRIES": "Ministério Jovem", "FAMILY MINISTRIES": "Ministério da Família",
+                       "HEALTH MINISTRIES": "Ministério da Saúde", "MEN'S MINISTRIES": "Ministério do Homem"}
+ROTULO_CARGO = {"Diretor": "Diretor(a)", "Diretor associado": "Diretor(a) Associado(a)",
+                "Secretário": "Secretário(a)", "Professor(a) Associado": "Professor(a) Associado(a)",
+                "Coordenador": "Coordenador(a)", "Tesoureiro": "Tesoureiro(a)",
+                "DISTRICT SECRETARY, COORDINATING": "Secretário(a) distrital (coordenação)",
+                "DISTRICT SECRETARY, EDITING": "Secretário(a) distrital (edição)",
+                "DISTRICT SECRETARY": "Secretário(a) distrital"}
+# os departamentos centrais da igreja vêm primeiro; o resto em ordem alfabética
+DIRETORIA_GRUPO = "Diretoria do grupo"  # o Ancionato/Diretoria de um grupo: dirigido por um diretor (cargo certo)
+ORDEM_DEPARTAMENTOS = ("Ancionato/Diretoria", DIRETORIA_GRUPO, "Diaconato", "Diaconisas", "Secretaria", "Tesouraria",
+                       "Escola Sabatina")
+# o mínimo que toda igreja organizada tem no ACMS (para avisar o que falta cadastrar)
+ESSENCIAIS = {"Ancionato/Diretoria": "ancião", "Secretaria": "secretário(a)", "Tesouraria": "tesoureiro(a)",
+              "Diaconato": "diácono", "Diaconisas": "diaconisa", "Escola Sabatina": "diretor(a) da Escola Sabatina"}
+
+
+def rotulo_departamento(d: str, tipo_igreja: str = "") -> str:
+    """Em grupo, o Ancionato/Diretoria é a "Diretoria do grupo" (regra do pastor, 28/10/2026)."""
+    d = (d or "").strip()
+    if d == "Ancionato/Diretoria" and tipo_igreja == "grupo":
+        return DIRETORIA_GRUPO
+    return ROTULO_DEPARTAMENTO.get(d.upper(), d) or "Sem departamento"
+
+
+def rotulo_cargo(c: str) -> str:
+    c = (c or "").strip()
+    return ROTULO_CARGO.get(c, ROTULO_CARGO.get(c.upper(), c)) or "Sem cargo"
+
+
+def ordem_departamento(d: str) -> tuple:
+    return (ORDEM_DEPARTAMENTOS.index(d) if d in ORDEM_DEPARTAMENTOS else len(ORDEM_DEPARTAMENTOS), normalizar(d))
+
+
+def avisos_acms(pessoas: list[dict], todos: bool, onde: str, tipo_onde: str = "") -> list[str]:
+    """O que parece errado ou faltando no ACMS, para o pastor pedir a correção ao secretário da igreja.
+    Grupo: "Diretor(a)" na Diretoria é o certo; igreja organizada: o esperado é ancião."""
+    avisos = []
+    if todos and onde != "distrito":
+        tem = {c["departamento_acms"] for p in pessoas for c in p["cargos"]}
+        essenciais = {**ESSENCIAIS, "Ancionato/Diretoria": "diretor(a) do grupo"} if tipo_onde == "grupo" else ESSENCIAIS
+        faltam = [rotulo for dep, rotulo in essenciais.items() if dep not in tem]
+        if faltam:
+            avisos.append(f"{onde}: não há no ACMS {' nem '.join(faltam) if len(faltam) == 2 else ', '.join(faltam)} "
+                          "— se existir, peça ao secretário para cadastrar")
+    for p in pessoas:
+        for c in p["cargos"]:
+            if (c["departamento_acms"] == "Ancionato/Diretoria" and c.get("tipo_igreja") == "igreja"
+                    and "anci" not in normalizar(c["cargo_acms"])):
+                avisos.append(f"{p['nome']} está no Ancionato como \"{c['cargo']}\"; se for ancião, o cargo certo "
+                              "no ACMS é Ancião(ã)")
+            if not c["departamento_acms"].strip():
+                avisos.append(f"{p['nome']}: cargo \"{c['cargo']}\" sem departamento no ACMS")
+    return list(dict.fromkeys(avisos))
+
+
 def apelidos(s: Session) -> dict[str, str]:
     """Apelidos de igreja definidos pelo pastor (Preferência "apelido_igreja:<palavra>" → nome no cadastro)."""
     return {p.chave.split(":", 1)[1]: p.valor
@@ -124,6 +184,8 @@ def responder(s: Session, texto: str) -> str | None:
         deptos = [d for c in pedido["categorias"] for d in c.departamentos]
         cargos = list(CARGOS_DIRETOR) if pedido["so_diretor"] else []
         titulo = " e ".join(c.titulo for c in pedido["categorias"])
+        if igreja is not None and igreja.tipo == "grupo":  # grupo é dirigido por diretor, não por anciãos
+            titulo = titulo.replace("Anciãos", f"{DIRETORIA_GRUPO} (anciãos)")
         if pedido["so_diretor"]:
             titulo = "Direção — " + titulo
         elif re.search(r"\bprofess(or|ora|ores|oras)\b", normalizar(texto)):

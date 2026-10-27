@@ -28,6 +28,12 @@ IA ou pessoa que trabalhe neles. Quando uma regra daqui conflitar com outra cois
   Vazio aparece como "Sem dados", nunca como zero.
 - **Fonte e data** junto de todo número (ex.: "Power BI set/2026", "ACMS de 24/10").
 - O que se repete em boletins diferentes vale o **mais atualizado** (indicadores unificados).
+- **Liderança** (o dado mais usado): sempre **por departamento do ACMS**, com o cargo certo em cada um, nomes em
+  português e um jeito só de escrever cada cargo; quem é de outra igreja aparece com a igreja dela. No fim, o que
+  parece errado ou faltando no ACMS, para o pastor pedir a correção ao secretário.
+- **Igreja organizada x grupo** (regra do pastor, 28/10/2026): o tipo vem do ACMS ("Tipo de Igreja": Church/Group).
+  Igreja organizada é dirigida por **anciãos**; **grupo é dirigido por um diretor**, então "Diretor(a)" no
+  Ancionato/Diretoria do grupo é o cargo certo e aparece como "Diretoria do grupo".
 
 **WhatsApp curto, detalhes no app**
 - O WhatsApp é para agenda, rotina, coisas rápidas e o que o pastor definir. Até ~15 linhas por resposta; lista
@@ -71,8 +77,9 @@ O pastor pode mudar de distrito, e os dados do ACMS, Power BI, 7Mount e Minha ES
 **Roteiro para mudar de distrito**
 1. Cópia de segurança do banco atual (fica guardada; os dados do distrito antigo não se misturam com o novo).
 2. Atualizar o `.env` com a identidade nova e reiniciar.
-3. Importar o ACMS do distrito novo (membros, liderança, fidelidade), a Minha ES e fazer a leitura do Power BI
-   junto com o pastor.
+3. Importar o ACMS do distrito novo (membros, liderança, fidelidade), ler o tipo de cada igreja (organizada ou
+   grupo: `python -m assessor.pastoral.igrejas <relatório de oficiais .xlsx>`), a Minha ES e fazer a leitura do
+   Power BI junto com o pastor.
 4. Mandar o itinerário novo em PDF; ensinar os apelidos das igrejas ("a central é …").
 5. Conferir no grupo: "visão geral do distrito", "alertas", "meu itinerário".
 

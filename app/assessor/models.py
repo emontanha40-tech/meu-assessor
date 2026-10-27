@@ -443,6 +443,8 @@ class Igreja(Base):
     endereco: Mapped[str] = mapped_column(String(255), default="")
     pastor_responsavel: Mapped[str] = mapped_column(String(160), default="")
     situacao: Mapped[str] = mapped_column(String(32), default="ativa")
+    # "igreja" (organizada: dirigida por anciãos) | "grupo" (dirigido por um diretor) | "" = ainda não lido do ACMS
+    tipo: Mapped[str] = mapped_column(String(20), default="", server_default="")
     origem: Mapped[str] = mapped_column(String(64), default="")
     atualizado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                     onupdate=func.now())

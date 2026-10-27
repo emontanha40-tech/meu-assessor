@@ -2,8 +2,15 @@
 o detalhe fica no app."""
 from datetime import date, datetime, timedelta
 
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
 from assessor.agenda import agenda_whatsapp
-from assessor.agentes import membros_whatsapp
+from assessor.agentes import membros, membros_whatsapp
+from assessor.db import Base
+from assessor.models import Igreja, Lider, Membro
 
 
 def _evento(titulo, quando: datetime, dia_inteiro=False):
@@ -52,21 +59,61 @@ def test_semana_continua_dia_a_dia():
     assert "*Terça, 03/11*\n• 19:30–20:30 Culto" in r and "app" not in r
 
 
-def _lideres(n: int) -> dict:
-    deptos = ["Escola Sabatina", "Diaconato", "Ancionato/Diretoria"]
-    return {"valido": True, "titulo": "Líderes e oficiais", "por_igreja": False, "onde": "Sertaneja",
-            "pessoas": [{"id": i, "nome": f"Pessoa {i}", "igreja": "Sertaneja", "whatsapp": None,
-                         "cargos": [{"cargo": "Membro", "departamento": deptos[i % 3], "outra_igreja": None}]}
-                        for i in range(n)]}
+@pytest.fixture
+def s():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as sessao:
+        grupo = Igreja(nome="Nova Fátima", tipo="grupo")
+        igreja = Igreja(nome="Sertaneja", tipo="igreja")
+        sessao.add_all([grupo, igreja])
+        sessao.flush()
+        cargos = [  # (igreja, nome, cargo no ACMS, departamento no ACMS)
+            (grupo, "Rogério", "Diretor(a)", "Ancionato/Diretoria"), (grupo, "Rogério", "Diretor", "Ministério da Família"),
+            (grupo, "Ana", "Diretor", "CHILDREN'S MINISTRIES"), (grupo, "Camila", "Secretário(a)", "Secretaria"),
+            (grupo, "Iracilda", "DISTRICT SECRETARY, COORDINATING", "Secretaria"),
+            (grupo, "Iracilda", "DISTRICT SECRETARY, EDITING", "Secretaria"),
+            (grupo, "Neusa", "Diretor", "WOMEN'S MINISTRIES"), (grupo, "Valdecir", "Tesoureiro(a)", "Tesouraria"),
+            (igreja, "Paulo", "Diretor(a)", "Ancionato/Diretoria"), (igreja, "Marta", "Tesoureiro(a)", "Tesouraria")]
+        pessoas = {}
+        for ig, nome, cargo, dep in cargos:
+            if nome not in pessoas:
+                pessoas[nome] = Membro(nome=f"{nome} Teste", igreja_id=ig.id, e_membro=True)
+                sessao.add(pessoas[nome])
+                sessao.flush()
+            sessao.add(Lider(membro_id=pessoas[nome].id, nome=nome, igreja_id=ig.id, cargo=cargo, departamento=dep))
+        sessao.commit()
+        yield sessao
 
 
-def test_lideranca_grande_vira_contagem_por_departamento():
-    r = membros_whatsapp.por_cargo(_lideres(20))
-    assert r.startswith("*Líderes e oficiais — Sertaneja* (20 pessoas)")
-    assert "• Diaconato: 7\n• Escola Sabatina: 7\n• Ancionato/Diretoria: 6" in r  # maiores primeiro
-    assert "Pessoa" not in r and "no app Pastor One" in r
+def _todos(s, nome):
+    ig = s.query(Igreja).filter_by(nome=nome).one()
+    return membros.dados_por_cargo(s, [], [], ig.id, todos=True)
 
 
-def test_lideranca_pequena_uma_linha_por_pessoa():
-    r = membros_whatsapp.por_cargo(_lideres(3))
-    assert r.count("\n• *Pessoa") == 3 and "app" not in r
+def test_lideranca_por_departamento_traduzida_e_sem_repetir(s):
+    r = membros_whatsapp.por_cargo(_todos(s, "Nova Fátima"))
+    assert r.startswith("*Líderes e oficiais — Nova Fátima* (6 pessoas)")
+    assert "*Diretoria do grupo*\n• Rogério Teste — Diretor(a)" in r  # grupo: dirigido por diretor (certo)
+    assert "*Ministério da Família*\n• Rogério Teste — Diretor(a)" in r  # cada cargo no seu departamento
+    assert "*Ministério da Criança*" in r and "*Ministério da Mulher*" in r and "MINISTRIES" not in r
+    assert "• Iracilda Teste — Secretário(a) distrital (coordenação), Secretário(a) distrital (edição)" in r
+    assert "DISTRICT" not in r and r.count("Iracilda") == 1
+    assert r.index("*Diretoria do grupo*") < r.index("*Secretaria*") < r.index("*Tesouraria*") < r.index("*Ministério")
+
+
+def test_avisos_do_acms_respeitam_grupo_e_igreja(s):
+    grupo = _todos(s, "Nova Fátima")
+    assert not any("Ancionato" in a for a in grupo["avisos"])  # no grupo, Diretor(a) é o cargo certo
+    assert any("não há no ACMS diácono, diaconisa, diretor(a) da Escola Sabatina" in a for a in grupo["avisos"])
+    igreja = _todos(s, "Sertaneja")
+    assert any("Paulo Teste está no Ancionato como \"Diretor(a)\"" in a for a in igreja["avisos"])
+    r = membros_whatsapp.por_cargo(igreja)
+    assert "*Ancionato/Diretoria*\n• Paulo Teste — Diretor(a)" in r and "⚠️ *Para corrigir no ACMS:*" in r
+
+
+def test_lideranca_grande_vira_linha_por_departamento(s, monkeypatch):
+    monkeypatch.setattr(membros_whatsapp, "MAX_CARGOS_DETALHE", 3)
+    r = membros_whatsapp.por_cargo(_todos(s, "Nova Fátima"))
+    assert "• *Diretoria do grupo* (1): Rogério Teste (Diretor(a))" in r and "no app Pastor One" in r
+    assert "(43)" not in r  # contatos completos ficam no app

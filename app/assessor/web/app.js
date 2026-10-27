@@ -435,12 +435,15 @@ async function telaIndicadores() {
 // Liderança completa da igreja (no WhatsApp, acima de 15 pessoas, vai só a contagem por departamento)
 function cartaoLideranca(l) {
   if (!l.pessoas.length) return `<div class="cartao"><h2>👔 Liderança</h2><p class="vazio">Sem cargos no cadastro do ACMS.</p></div>`;
-  const linhas = l.pessoas.map((p) => `<tr><td><strong>${esc(p.nome)}</strong></td>
-    <td class="num">${p.whatsapp ? esc(telefone(p.whatsapp)) : `<span class="vazio">sem WhatsApp</span>`}</td>
-    <td>${p.cargos.map((c) => `${esc(c.cargo)} – ${esc(c.departamento)}${c.outra_igreja ? ` (${esc(c.outra_igreja)})` : ""}`).join("<br>")}</td></tr>`).join("");
+  // por categoria (departamento do ACMS), na ordem dos departamentos centrais; em grupo, "Diretoria do grupo"
+  const linhas = l.por_departamento.map((g) => `<tr><th colspan="3" class="grupo-dep">${esc(g.departamento)} (${g.pessoas.length})</th></tr>
+    ${g.pessoas.map((p) => `<tr><td><strong>${esc(p.nome)}</strong>${p.outra_igreja ? ` <span class="vazio">(${esc(p.igreja)})</span>` : ""}</td>
+      <td>${esc(p.cargo)}</td>
+      <td class="num">${p.whatsapp ? esc(telefone(p.whatsapp)) : `<span class="vazio">sem WhatsApp</span>`}</td></tr>`).join("")}`).join("");
+  const avisos = l.avisos.length ? `<div class="alerta"><strong>Para corrigir no ACMS:</strong><ul>${l.avisos.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>` : "";
   return `<details class="cartao"><summary><h2 style="display:inline">👔 Liderança (${l.pessoas.length})</h2></summary>
-    <div class="tabela-rolagem"><table class="quebra"><thead><tr><th>Nome</th><th>WhatsApp</th><th>Cargos</th></tr></thead><tbody>${linhas}</tbody></table></div>
-    ${fonte("cadastro do ACMS")}</details>`;
+    <div class="tabela-rolagem"><table class="quebra"><thead><tr><th>Nome</th><th>Cargo</th><th>WhatsApp</th></tr></thead><tbody>${linhas}</tbody></table></div>
+    ${avisos}${fonte("cadastro do ACMS")}</details>`;
 }
 
 // ---------------- alertas e automações (etapa G) ----------------

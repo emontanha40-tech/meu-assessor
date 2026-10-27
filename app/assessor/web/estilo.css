@@ -168,3 +168,5 @@ table.quebra td { white-space: normal; }
 table.quebra td:first-child { min-width: 220px; }
 .controles label.marcar { min-width: 0; display: flex; gap: 6px; align-items: center; font-weight: 500; }
 details.cartao > summary { cursor: pointer; list-style: revert; }
+
+th.grupo-dep { text-align: left; background: rgba(200, 162, 74, .14); color: var(--texto); padding-top: 10px; }

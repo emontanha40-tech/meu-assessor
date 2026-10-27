@@ -5,6 +5,7 @@ from assessor.comum import MESES, telefone_legivel as _telefone_legivel
 
 MAX_LISTA = 40  # nomes por mensagem no grupo; os dados (para o aplicativo) trazem a lista completa
 MAX_DEPTOS = 10
+MAX_CARGOS_DETALHE = 30  # cargos com linha própria; acima disso, nomes por departamento
 MAX_LIDERES = 15  # liderança: acima disso, só a contagem por departamento (WhatsApp curto)
 APP_LIDERANCA = "📱 Lista completa, com contatos, no app Pastor One (ficha da igreja → Liderança)."
 
@@ -46,32 +47,32 @@ def pessoa(d: dict) -> str:
 
 
 def por_cargo(d: dict) -> str:
-    """Curto (regra do WhatsApp curto, 26/10/2026): uma linha por pessoa, até MAX_LIDERES; acima disso, a
-    contagem por departamento. A lista completa, com contatos, fica no app (ficha da igreja → Liderança)."""
+    """Por categoria (departamento do ACMS), sempre com o departamento certo (pedido do pastor, 27/10/2026).
+    Até MAX_CARGOS_DETALHE cargos: uma linha por pessoa com cargo e WhatsApp; acima disso, uma linha por
+    departamento com os nomes (os contatos completos ficam no app). No fim, o que corrigir no ACMS."""
     if not d["valido"]:
         return "Não reconheci esse cargo. Exemplos: anciãos, diáconos, tesoureiro, diretor de jovens, professores."
     pessoas = d["pessoas"]
     if not pessoas:
-        return f"Ninguém como {d['titulo'].lower()} em {d['onde']} no cadastro."
+        return (f"Ninguém como {d['titulo'].lower()} em {d['onde']} no cadastro do ACMS. Se existir, peça ao "
+                "secretário da igreja para cadastrar o cargo no departamento certo.")
     plural = "pessoa" if len(pessoas) == 1 else "pessoas"
     saida = [f"*{d['titulo']} — {d['onde']}* ({len(pessoas)} {plural})"]
-    if len(pessoas) > MAX_LIDERES:
-        por_depto: dict[str, set] = {}
-        for p in pessoas:
-            for c in p["cargos"]:
-                por_depto.setdefault(c["departamento"] or "Outros", set()).add(p["id"])
-        deptos = sorted(por_depto.items(), key=lambda x: (-len(x[1]), x[0]))
-        saida += [f"• {dep}: {len(ids)}" for dep, ids in deptos[:MAX_DEPTOS]]
-        if len(deptos) > MAX_DEPTOS:
-            saida.append(f"• … e mais {len(deptos) - MAX_DEPTOS} departamentos")
-        saida.append("\nPeça um grupo para ver os nomes (ex.: *anciãos da central*).")
-        saida.append(APP_LIDERANCA)
-        return "\n".join(saida)
-    for p in pessoas:
-        contato = _telefone_legivel(p["whatsapp"]) if p["whatsapp"] else "sem WhatsApp"
-        igreja = f" ({p['igreja']})" if d["por_igreja"] else ""
-        cargos = ", ".join(dict.fromkeys(c["cargo"] for c in p["cargos"]))
-        saida.append(f"• *{p['nome']}*{igreja} · {contato} · {cargos}")
+    total = sum(len(g["pessoas"]) for g in d["por_departamento"])
+    for g in d["por_departamento"]:
+        if total <= MAX_CARGOS_DETALHE:
+            saida.append(f"\n*{g['departamento']}*")
+            for p in g["pessoas"]:
+                contato = _telefone_legivel(p["whatsapp"]) if p["whatsapp"] else "sem WhatsApp"
+                igreja = f" ({p['igreja']})" if d["por_igreja"] or p["outra_igreja"] else ""
+                saida.append(f"• {p['nome']}{igreja} — {p['cargo']} · {contato}")
+        else:
+            nomes = ", ".join(f"{p['nome']} ({p['cargo']})" for p in g["pessoas"])
+            saida.append(f"• *{g['departamento']}* ({len(g['pessoas'])}): {nomes}")
+    if total > MAX_CARGOS_DETALHE:
+        saida.append("\n" + APP_LIDERANCA)
+    if d.get("avisos"):
+        saida.append("\n⚠️ *Para corrigir no ACMS:*\n" + "\n".join(f"• {a}" for a in d["avisos"]))
     return "\n".join(saida)
 
 def contar(d: dict) -> str:
