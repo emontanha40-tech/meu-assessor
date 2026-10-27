@@ -7,9 +7,12 @@ consulta fica na auditoria (quem chama: fidelidade.dados_pessoa, que já é rest
 O relatório mensal vem do ACMS (o pastor exporta; nada de login automático). Como o formato exato ainda não foi
 visto, a leitura aceita os dois jeitos comuns de planilha:
 - "um mês por linha": colunas de nome, nascimento, mês (ou data) e valor — e, se houver, tipo/fundo;
-- "um mês por coluna": colunas de nome, nascimento e uma coluna por mês (jan/2026, 2026-01, Janeiro…).
+- "um mês por coluna": colunas de nome, nascimento e uma coluna por mês (jan/2026, 2026-01, Janeiro…);
+- o "Relatório Anual de Dizimistas e Ofertantes" do ACMS (Entradas), exportado em Excel: colunas "Nome da Igreja",
+  "Nome" e M01…M12 = os 12 meses que terminam no Período escolhido (M12 = o próprio Período). Gerar um com só
+  "1-Dízimo" marcado (tipo dizimo) e outro com as ofertas (tipo oferta), igreja por igreja.
 
-Importar: python -m assessor.mordomia.contribuicoes <arquivo.xlsx|csv> --tipo=dizimo|oferta
+Importar: python -m assessor.mordomia.contribuicoes <arquivo.xlsx|csv> --tipo=dizimo|oferta [--periodo=AAAA-MM]
 """
 import csv
 import re
@@ -18,7 +21,7 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor import seguranca
@@ -76,8 +79,14 @@ def _coluna(cab: list[str], *chaves: str, fora: tuple = ()) -> int | None:
     return None
 
 
-def ler(caminho: str | Path, tipo_padrao: str = "dizimo") -> list[dict]:
-    """Linhas {nome, nascimento, periodo, tipo, valor}, a partir do relatório mensal (xlsx ou csv)."""
+def _menos_meses(periodo: str, n: int) -> str:
+    ano, mes = map(int, periodo.split("-"))
+    total = ano * 12 + (mes - 1) - n
+    return f"{total // 12}-{total % 12 + 1:02d}"
+
+
+def ler(caminho: str | Path, tipo_padrao: str = "dizimo", periodo_final: str | None = None) -> list[dict]:
+    """Linhas {nome, nascimento, igreja, periodo, tipo, valor}, a partir do relatório mensal (xlsx ou csv)."""
     caminho = Path(caminho)
     if caminho.suffix.lower() == ".xlsx":
         import openpyxl
@@ -88,19 +97,26 @@ def ler(caminho: str | Path, tipo_padrao: str = "dizimo") -> list[dict]:
         linhas = list(csv.reader(texto.splitlines(), delimiter=sep))
     linhas = [l for l in linhas if any(c not in (None, "") for c in l)]
     cab = [str(c or "").strip() for c in linhas[0]]
-    i_nome = _coluna(cab, "member name", "nome do membro", "nome")
+    i_igreja = _coluna(cab, "nome da igreja", "igreja")
+    i_nome = _coluna(cab, "member name", "nome do membro", "nome", fora=(i_igreja,))
     i_nasc = _coluna(cab, "nascimento")
     if i_nome is None:
         raise ValueError("não achei a coluna do nome da pessoa no relatório")
     colunas_mes = {i: p for i, c in enumerate(cab) if i not in (i_nome, i_nasc) and (p := _periodo(c))}
+    relativas = {i: int(c[1:]) for i, c in enumerate(cab) if re.fullmatch(r"M\d{2}", c)}  # ACMS: M01…M12
+    if relativas:
+        if not periodo_final:
+            raise ValueError("relatório do ACMS com M01…M12: informe o Período usado (--periodo=AAAA-MM)")
+        colunas_mes = {i: _menos_meses(periodo_final, 12 - n) for i, n in relativas.items()}
     out = []
     if colunas_mes:  # um mês por coluna
         for l in linhas[1:]:
             for i, p in colunas_mes.items():
                 if (v := _valor(l[i] if i < len(l) else None)) is not None:
                     out.append({"nome": l[i_nome], "nascimento": l[i_nasc] if i_nasc is not None else None,
+                                "igreja": l[i_igreja] if i_igreja is not None else None,
                                 "periodo": p, "tipo": tipo_padrao, "valor": v})
-        return out
+        return [o for o in out if o["valor"] > 0]
     usadas = (i_nome, i_nasc)
     i_mes = _coluna(cab, "mes", "competencia", "periodo", "data do lancamento", "data", fora=usadas)
     i_val = _coluna(cab, "valor", fora=usadas)
@@ -110,7 +126,8 @@ def ler(caminho: str | Path, tipo_padrao: str = "dizimo") -> list[dict]:
     for l in linhas[1:]:
         p, v = _periodo(l[i_mes]), _valor(l[i_val])
         if p and v is not None and l[i_nome]:
-            out.append({"nome": l[i_nome], "nascimento": l[i_nasc] if i_nasc is not None else None, "periodo": p,
+            out.append({"nome": l[i_nome], "nascimento": l[i_nasc] if i_nasc is not None else None,
+                        "igreja": l[i_igreja] if i_igreja is not None else None, "periodo": p,
                         "tipo": _tipo(str(l[i_tipo]) if i_tipo is not None else "", tipo_padrao), "valor": v})
     return out
 
@@ -121,16 +138,20 @@ def importar(s: Session, linhas: list[dict], arquivo: str = "") -> tuple[int, li
     lote = LoteImportacao(fonte="acms_contrib", referencia=date.today(), arquivo=str(arquivo)[:255])
     s.add(lote)
     s.flush()
+    from assessor.models import Igreja
     membros = {m.chave: m for m in s.scalars(select(Membro).where(Membro.chave.is_not(None)))}
+    igrejas = {i.id: normalizar(i.nome) for i in s.scalars(select(Igreja))}
     por_nome = {}
-    for m in membros.values():
+    for m in s.scalars(select(Membro)):
         por_nome.setdefault(normalizar(m.nome), []).append(m)
     somas: dict[tuple[int, str, str], Decimal] = {}
     sem_par = []
     for l in linhas:
         m = membros.get(_chave(str(l["nome"]), l["nascimento"])) if l["nascimento"] else None
-        if m is None:  # sem nascimento no relatório: só quando o nome é único no cadastro
+        if m is None:  # sem nascimento no relatório: nome único no cadastro (ou único naquela igreja)
             mesmos = por_nome.get(normalizar(str(l["nome"])), [])
+            if len(mesmos) > 1 and l.get("igreja"):
+                mesmos = [x for x in mesmos if igrejas.get(x.igreja_id) == normalizar(str(l["igreja"]))]
             m = mesmos[0] if len(mesmos) == 1 else None
         if m is None:
             sem_par.append(str(l["nome"]))
@@ -154,7 +175,9 @@ def mensal(s: Session, membro_id: int, tipo: str, meses: int = 12) -> list[dict]
     regs = {r.periodo: r for r in s.scalars(select(ContribuicaoMensal).filter_by(membro_id=membro_id, tipo=tipo))}
     if not regs:
         return []
-    ultimo = max(regs)
+    # a janela termina no mês mais recente importado (o Período do relatório), igual para todos — não no último
+    # lançamento da pessoa (senão quem parou de contribuir apareceria com meses antigos)
+    ultimo = s.scalar(select(func.max(ContribuicaoMensal.periodo)).where(ContribuicaoMensal.tipo == tipo))
     ano, mes = map(int, ultimo.split("-"))
     out = []
     for _ in range(meses):
@@ -168,10 +191,11 @@ def main(argv: list[str]) -> None:
     from assessor.db import SessionLocal
     arquivos = [a for a in argv if not a.startswith("--")]
     tipo = next((a.split("=", 1)[1] for a in argv if a.startswith("--tipo=")), "dizimo")
+    periodo = next((a.split("=", 1)[1] for a in argv if a.startswith("--periodo=")), None)
     if len(arquivos) != 1 or tipo not in TIPOS:
         print(__doc__)
         return
-    linhas = ler(arquivos[0], tipo)
+    linhas = ler(arquivos[0], tipo, periodo)
     with SessionLocal() as s:
         gravados, sem_par = importar(s, linhas, arquivos[0])
     print(f"{gravados} meses gravados (cifrados). Sem par no cadastro: {len(sem_par)}")  # nunca imprime valores

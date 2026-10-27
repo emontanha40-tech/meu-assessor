@@ -69,10 +69,16 @@ def pessoa(d: dict) -> str:
     for r in d["registros"]:
         titulo = (f"{icone.get(r['tipo'], '•')} *{TIPOS[r['tipo']].capitalize()}* — {r['meses']} de 12 meses · "
                   f"{CATEGORIA.get(r['categoria'], 'sem registro')}")
-        if r.get("mensal"):
-            meses = "\n".join(f"• {mes_curto(m['periodo'])} — {_reais(m['valor']) if m['valor'] else 'sem lançamento'}"
-                              for m in r["mensal"])
-            blocos.append(f"{titulo}\n{meses}")
+        if r.get("mensal"):  # curto: só os meses com valor; os demais numa linha só
+            com = [m for m in r["mensal"] if m["valor"]]
+            janela_txt = f"{mes_curto(r['mensal'][0]['periodo'])} a {mes_curto(r['mensal'][-1]['periodo'])}"
+            linhas = [f"• {mes_curto(m['periodo'])} — {_reais(m['valor'])}" for m in com]
+            sem = len(r["mensal"]) - len(com)
+            if not com:
+                linhas = [f"Nenhum lançamento de {janela_txt}."]
+            elif sem:
+                linhas.append(f"_Sem lançamento nos outros {sem} meses ({janela_txt})._")
+            blocos.append(titulo + "\n" + "\n".join(linhas))
         else:
             blocos.append(f"{titulo} ({janela(r['periodo'])})\n_Valores mês a mês: ainda não importados do ACMS._")
     if not d["registros"]:
