@@ -118,5 +118,17 @@ def test_avisos_do_acms_respeitam_grupo_e_igreja(s):
 def test_lideranca_grande_vira_linha_por_departamento(s, monkeypatch):
     monkeypatch.setattr(membros_whatsapp, "MAX_CARGOS_DETALHE", 3)
     r = membros_whatsapp.por_cargo(_todos(s, "Nova Fátima"))
-    assert "• *Diretoria do grupo* (1): Rogério Teste (Diretor(a))" in r and "no app Pastor One" in r
+    assert "*Diretoria do grupo*\n• Rogério Teste — Diretor(a)" in r and "no app Pastor One" in r
     assert "(43)" not in r  # contatos completos ficam no app
+
+
+def test_lideranca_categorizada_e_sem_nada_grudado(s, monkeypatch):
+    """Pedido do pastor (27/10/2026): por área, um nome por linha, linha em branco entre os blocos."""
+    monkeypatch.setattr(membros_whatsapp, "MAX_CARGOS_DETALHE", 3)
+    r = membros_whatsapp.por_cargo(_todos(s, "Nova Fátima"))
+    assert r.index("⛪ *LIDERANÇA DA IGREJA*") < r.index("🧒 *CRIANÇAS E JOVENS*") < r.index("🙌 *MINISTÉRIOS*")
+    assert "• Ministério da Criança — Ana Teste" in r  # departamento de uma pessoa só: uma linha
+    assert "*Secretaria* (2)\n• Camila Teste — Secretário(a)\n• Iracilda Teste — " in r  # um nome por linha
+    assert "\n\n*Tesouraria*" in r  # linha em branco entre os blocos
+    assert "• Departamentos da lista oficial sem líder:\n   – " in r  # avisos um por linha
+    assert not any(l.count(", ") >= 3 for l in r.splitlines())  # nada de listas com vírgulas
