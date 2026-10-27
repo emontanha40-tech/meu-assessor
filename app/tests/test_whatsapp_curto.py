@@ -105,7 +105,10 @@ def test_lideranca_por_departamento_traduzida_e_sem_repetir(s):
 def test_avisos_do_acms_respeitam_grupo_e_igreja(s):
     grupo = _todos(s, "Nova Fátima")
     assert not any("Ancionato" in a for a in grupo["avisos"])  # no grupo, Diretor(a) é o cargo certo
-    assert any("não há no ACMS diácono, diaconisa, diretor(a) da Escola Sabatina" in a for a in grupo["avisos"])
+    # grupo não elege diáconos/diaconisas (Manual 2025, cap. 5, p. 42): só cobra o essencial do grupo
+    assert any("não há no ACMS diretor(a) da Escola Sabatina" in a for a in grupo["avisos"])
+    assert not any("diácono" in a or "diaconisa" in a for a in grupo["avisos"])
+    assert any("departamentos da lista oficial sem líder no ACMS: Mordomia Cristã" in a for a in grupo["avisos"])
     igreja = _todos(s, "Sertaneja")
     assert any("Paulo Teste está no Ancionato como \"Diretor(a)\"" in a for a in igreja["avisos"])
     r = membros_whatsapp.por_cargo(igreja)

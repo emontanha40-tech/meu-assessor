@@ -110,6 +110,8 @@ Quando outros pastores usarem, **cada um enxerga só o próprio distrito**:
 | Comandos sem IA (atalhos, itinerário, alertas, liderança, PDF) | `agentes/coordenador.py`, `agentes/itinerario.py`, `alertas.py`, `pastoral/liderancas.py`, `relatorios/` |
 | O que o pastor ensina (instruções, apelidos) | tabela `preferencia` (`agentes/comandos.py`) |
 | Formatos curtos do WhatsApp | arquivos `*_whatsapp.py` |
+| Manual da Igreja (base de consulta, especialista) | `app/assessor/conhecimento/manual.py`; PDF e índice em `app/dados/conhecimento/` (fora do Git) |
+| Tipo da igreja (organizada/grupo), essenciais, lista oficial de departamentos | `app/assessor/pastoral/igrejas.py`, `pastoral/liderancas.py` |
 | Corpo (Pastor One) | `app/assessor/web/` + `app/assessor/api/` |
 
 ## 6. Aprender sempre e ficar mais forte — dentro das regras
@@ -128,5 +130,11 @@ O sistema deve ficar **mais inteligente que as regras escritas** e buscar melhor
    sugere em uma linha com "💡". **Sugere, não executa.**
 5. **Revisões periódicas com o pastor.** Proposta → aprovação → teste → commit. Nenhuma mudança de comportamento,
    automação nova ou envio a terceiros acontece sozinha.
-6. **Trocar de IA não apaga o que foi aprendido.** O conhecimento está no banco, nas regras e nos testes; o modelo
+6. **Conhecimento institucional cruzado com os dados.** O assessor é **especialista sênior no Manual da Igreja**
+   (pedido do pastor, 28/10/2026): consulta o Manual (edição 2025), cita capítulo e página, separa norma de
+   recomendação e cruza com o distrito. As regras do código seguem o Manual (ex.: grupo não elege diáconos nem
+   diaconisas — cap. 5, p. 42). A cada edição nova: reindexar (`python -m assessor.conhecimento.manual <pdf>`).
+   Documentos com nomes ou comentários sobre pessoas (ex.: sugestão de nomeações) ficam só no PC: deles se usa só
+   a estrutura, nunca nomes nem comentários (nem no código, nem no Git, nem na IA).
+7. **Trocar de IA não apaga o que foi aprendido.** O conhecimento está no banco, nas regras e nos testes; o modelo
    de IA é uma peça trocável (`CLAUDE_MODELO`).

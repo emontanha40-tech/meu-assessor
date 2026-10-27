@@ -226,6 +226,16 @@ def _fidelidade_igreja(ctx: Contexto, a: dict) -> dict:
     return fidelidade.dados_por_igreja(ctx.s, ig.id if ig else None, a.get("tipo") or "dizimo")
 
 
+def _manual(ctx: Contexto, a: dict) -> dict:
+    from assessor.conhecimento import manual
+    if not manual.disponivel():
+        raise ErroFerramenta("o Manual da Igreja ainda não foi indexado neste computador")
+    trechos = manual.buscar(a["consulta"], 6)
+    return {"fonte": "Manual da Igreja Adventista do Sétimo Dia, edição 2025 (CPB)", "trechos": trechos or [],
+            "aviso": "" if trechos else "nada encontrado com esses termos; tente sinônimos (ex.: 'eleição', "
+                                        "'nomeação', 'oficiais', 'disciplina', 'grupo organizado')"}
+
+
 def _sistema(ctx: Contexto, a: dict) -> dict:
     return {"automacoes": automacoes.dados_painel(ctx.s, ctx.agora),
             "custo_ia": custos.dados_custos(ctx.s, ctx.agora, get_settings().dolar_brl)}
@@ -313,6 +323,12 @@ FERRAMENTAS: list[Ferramenta] = [
     Ferramenta("fidelidade_igreja", "Fidelidade AGREGADA (sem nomes, sem valores): quantos são recorrentes, "
                "sazonais, pontuais e sem registro, por igreja e classe.",
                {"igreja": _IGREJA, "tipo": {"type": "string", "enum": ["dizimo", "oferta"]}}, [], _fidelidade_igreja),
+    Ferramenta("manual_da_igreja", "Busca no Manual da Igreja Adventista (edição 2025) os trechos sobre um "
+               "assunto: organização de igrejas e grupos, membros, transferências, disciplina, oficiais e "
+               "departamentos, eleições e comissão de nomeações, cerimônias, normas. Devolve trechos com capítulo e "
+               "página. Busque de novo com outros termos se precisar.",
+               {"consulta": {"type": "string", "description": "Assunto ou palavras-chave, em português"}},
+               ["consulta"], _manual),
     Ferramenta("sistema", "Situação das automações do assessor e custo da IA.", {}, [], _sistema),
     # 🔒 restritas
     Ferramenta("fidelidade_pessoa", "🔒 Fidelidade (dízimo/oferta) de UMA pessoa. O resultado vai direto ao "

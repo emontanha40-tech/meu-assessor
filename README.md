@@ -94,6 +94,7 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - fidelidade (🔒): "fidelidade de Uraí", "dizimistas recorrentes, sazonais e pontuais", "a Maria dizima?"
 - Escola Sabatina: "presença na ES por igreja", "o Pedro vem à ES?" (🔒), "quem devo reclassificar"
 - visitas e estudos: "visitei a família Silva hoje", "quem está sem visita em Sertaneja"
+- Manual da Igreja: "manual comissão de nomeações", "o que o manual diz sobre transferência" (trechos com página)
 - itinerário: "meu itinerário de novembro", "itinerário da semana que vem" (por semana e dia)
 - alertas: "alertas", "alertas de Sertaneja" (curtos: uma linha por tipo; o detalhe fica no app) ·
   "desligar alerta de queda" / "ligar todos os alertas"

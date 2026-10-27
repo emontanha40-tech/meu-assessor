@@ -85,6 +85,25 @@ ORDEM_DEPARTAMENTOS = ("Ancionato/Diretoria", DIRETORIA_GRUPO, "Diaconato", "Dia
 # o mínimo que toda igreja organizada tem no ACMS (para avisar o que falta cadastrar)
 ESSENCIAIS = {"Ancionato/Diretoria": "ancião", "Secretaria": "secretário(a)", "Tesouraria": "tesoureiro(a)",
               "Diaconato": "diácono", "Diaconisas": "diaconisa", "Escola Sabatina": "diretor(a) da Escola Sabatina"}
+# Grupo: dirigido por diretor; não elege diáconos nem diaconisas (não há ordenação em grupo — Manual da Igreja
+# 2025, cap. 5, p. 42: a congregação vota "assistentes do grupo").
+ESSENCIAIS_GRUPO = {"Ancionato/Diretoria": "diretor(a) do grupo", "Secretaria": "secretário(a)",
+                    "Tesouraria": "tesoureiro(a)", "Escola Sabatina": "diretor(a) da Escola Sabatina"}
+# Departamentos da lista oficial de oficiais (modelo "Oficiais 2026" da Associação) → nomes que o ACMS usa.
+# Serve para mostrar quais departamentos estão sem líder cadastrado. Só a estrutura; nunca nomes de pessoas.
+DEPARTAMENTOS_OFICIAIS = {
+    "Mordomia Cristã": ("Mordomia Cristã",), "Ministério da Criança": ("Ministério da Criança", "CHILDREN'S MINISTRIES"),
+    "Ministério dos Adolescentes": ("Ministério dos Adolescentes",),
+    "Ministério Jovem": ("Ministério Jovem", "Sociedade de Jovens Adventistas"),
+    "Clube de Aventureiros": ("Clube de Aventureiros",), "Clube de Desbravadores": ("Clube de Desbravadores",),
+    "Ministério Pessoal": ("Ministério Pessoal",), "Evangelismo": ("Evangelismo",),
+    "Ação Solidária Adventista": ("Ação Solidária Adventista (ASA)", "ADRA"),
+    "Ministério da Recepção": ("Ministério da Recepção",), "Ministério da Saúde": ("Ministério da Saúde",),
+    "Ministério das Possibilidades": ("Ministério das Possibilidades",),
+    "Ministério da Família": ("Ministério da Família",), "Ministério do Homem": ("Ministério do Homem",),
+    "Ministério da Mulher": ("Ministério da Mulher", "WOMEN'S MINISTRIES"),
+    "Ministério da Música": ("Ministério da Música", "Coral", "Adoração"), "Comunicação": ("Comunicação",),
+    "Sonoplastia": ("Sonoplastia",)}
 
 
 def rotulo_departamento(d: str, tipo_igreja: str = "") -> str:
@@ -110,11 +129,16 @@ def avisos_acms(pessoas: list[dict], todos: bool, onde: str, tipo_onde: str = ""
     avisos = []
     if todos and onde != "distrito":
         tem = {c["departamento_acms"] for p in pessoas for c in p["cargos"]}
-        essenciais = {**ESSENCIAIS, "Ancionato/Diretoria": "diretor(a) do grupo"} if tipo_onde == "grupo" else ESSENCIAIS
+        essenciais = ESSENCIAIS_GRUPO if tipo_onde == "grupo" else ESSENCIAIS
         faltam = [rotulo for dep, rotulo in essenciais.items() if dep not in tem]
         if faltam:
             avisos.append(f"{onde}: não há no ACMS {' nem '.join(faltam) if len(faltam) == 2 else ', '.join(faltam)} "
                           "— se existir, peça ao secretário para cadastrar")
+        tem_norm = {normalizar(d) for d in tem}
+        sem_lider = [nome for nome, nomes_acms in DEPARTAMENTOS_OFICIAIS.items()
+                     if not any(normalizar(n) in tem_norm for n in nomes_acms)]
+        if sem_lider:
+            avisos.append(f"departamentos da lista oficial sem líder no ACMS: {', '.join(sem_lider)}")
     for p in pessoas:
         for c in p["cargos"]:
             if (c["departamento_acms"] == "Ancionato/Diretoria" and c.get("tipo_igreja") == "igreja"

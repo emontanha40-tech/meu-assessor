@@ -135,6 +135,7 @@ AJUDA = (
     "• *automações* — o que roda sozinho, a última execução e as falhas "
     "(*pausar automação resumo* / *retomar automação resumo* / *reexecutar resumo*)\n"
     "• *custo da IA* — quanto a IA gastou hoje e no mês\n"
+    "• *manual comissão de nomeações* — o que o Manual da Igreja diz, com a página\n"
     "• *alertas* / *alertas de Sertaneja* — metas, quedas, chamada da ES, dízimo, leituras e falhas "
     "(*desligar alerta de queda* / *ligar alerta de queda*)\n\n"
     "🗣️ Pode falar do seu jeito, por texto ou áudio — os comandos acima são só exemplos.\n"
@@ -250,6 +251,28 @@ RE_MUDAR_ALERTA = re.compile(r"^(?P<acao>ligar|religar|ativar|desligar|desativar
                              r"alertas?\b(?P<resto>.*)$")
 
 
+RE_MANUAL = re.compile(r"^(o que (o|diz o) )?manual( da igreja)?( diz)?( sobre)?[\s,:-]+(?P<assunto>.{3,})$")
+
+
+def _comando_manual(texto: str) -> Resultado | None:
+    """"manual comissão de nomeações": os trechos do Manual da Igreja com página (sem IA, grátis)."""
+    from assessor.conhecimento import manual
+    t = texto.strip(" ?!.").lower()  # mantém os acentos do assunto (a busca normaliza sozinha)
+    if not (m := RE_MANUAL.match(normalizar(t))) or not (m := RE_MANUAL.match(t) or m):
+        return None
+    if not manual.disponivel():
+        return Resultado("manual", "O Manual da Igreja ainda não foi preparado neste computador.")
+    trechos = manual.buscar(m["assunto"], 3)
+    if not trechos:
+        return Resultado("manual", "Não achei isso no Manual. Tente outras palavras (ex.: eleição, oficiais, grupo).")
+    linhas = [f"📖 *Manual da Igreja (2025)* — {m['assunto']}"]
+    for tr in trechos:
+        trecho = tr["texto"][:260].rsplit(" ", 1)[0]
+        linhas.append(f"\n• *p. {tr['pagina']}* · {tr['capitulo'] or 'Manual'}\n  “…{trecho}…”")
+    linhas.append("\n_Para uma resposta completa, pergunte livremente (ex.: \"grupo pode ter ancião?\")._")
+    return Resultado("manual", "\n".join(linhas))
+
+
 def _comando_alertas(texto: str, ctx: Contexto) -> Resultado | None:
     """"alertas", "alertas de Sertaneja", "desligar alerta de queda", "ligar todos os alertas" (sem IA)."""
     t = normalizar(texto).strip(" !.")
@@ -299,6 +322,8 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
     for nome, frases in ATALHOS.items():
         if t in frases:
             return _atalho(nome, ctx)
+    if (r := _comando_manual(texto)) is not None:  # "manual comissão de nomeações" (sem IA, não precisa do banco)
+        return r
     if ctx.s is not None:
         if RE_ENVIAR.match(t):
             if ctx.canal is None:
