@@ -14,6 +14,10 @@ import httpx
 class ProvedorIA(Protocol):
     def json_chat(self, sistema: str, usuario: str) -> dict: ...
 
+    def json_chat_preciso(self, sistema: str, usuario: str) -> dict:
+        """O mesmo, no modelo mais preciso (normas do Manual, documentos). Quem não tiver, usa json_chat."""
+        ...
+
     def json_chat_imagens(self, sistema: str, texto: str, imagens_jpeg: list[bytes]) -> dict: ...
 
     def transcrever(self, audio: bytes, nome: str = "audio.ogg") -> str: ...
@@ -68,6 +72,16 @@ class OpenAIProvedor:
         })
         r.raise_for_status()
         self._uso(r.json(), "texto", self.modelo)
+        return json.loads(r.json()["choices"][0]["message"]["content"])
+
+    def json_chat_preciso(self, sistema: str, usuario: str) -> dict:
+        """Modelo dos documentos (mais preciso): respostas sobre normas do Manual, onde o detalhe importa."""
+        r = httpx.post(f"{self.URL}/chat/completions", headers=self._headers, timeout=90, json={
+            "model": self.modelo_documentos, "temperature": 0, "response_format": {"type": "json_object"},
+            "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": usuario}],
+        })
+        r.raise_for_status()
+        self._uso(r.json(), "texto", self.modelo_documentos)
         return json.loads(r.json()["choices"][0]["message"]["content"])
 
     def transcrever(self, audio: bytes, nome: str = "audio.ogg") -> str:

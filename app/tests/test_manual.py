@@ -64,3 +64,40 @@ def test_sem_indice_avisa(tmp_path, monkeypatch):
     r = ferramentas.executar(Contexto(), "manual_da_igreja", {"consulta": "grupo"})
     assert r.erro and "não foi indexado" in r.para_ia
     get_settings.cache_clear()
+
+
+class IAFalsa:
+    def __init__(self):
+        self.pedidos = []
+
+    def json_chat_preciso(self, sistema, usuario):
+        self.pedidos.append(usuario)
+        return {"resposta": "Ninguém deve permanecer como líder se não for fiel no dízimo (p. 152).", "paginas": [152]}
+
+    def json_chat(self, *a):
+        raise AssertionError("para normas do Manual usa o modelo preciso")
+
+
+def test_ia_le_os_trechos_e_responde_citando_a_pagina(indice):
+    TRECHOS.append({"pagina": 152, "capitulo": "Capítulo 12 — Finanças",
+                    "texto": "Os líderes devem dar o exemplo de liderança fiel ao devolverem o dízimo."})
+    try:
+        import json as _j
+        from pathlib import Path
+        caminho = Path(get_settings().dados_dir, "conhecimento", manual.ARQUIVO_INDICE)
+        caminho.write_text("".join(_j.dumps(t, ensure_ascii=False) + "\n" for t in TRECHOS), encoding="utf-8")
+        manual._carregar.cache_clear()
+        ia = IAFalsa()
+        r = coordenar("O que o manual diz sobre dízimos para quem for escolhido líder?", ia, Contexto()).resposta
+        assert r.startswith("📖 Ninguém deve permanecer como líder") and "_Fonte: Manual da Igreja 2025, p. 152._" in r
+        assert "[p. 152 — Capítulo 12 — Finanças]" in ia.pedidos[0]  # a IA recebe os trechos com a página
+    finally:
+        TRECHOS.pop()
+
+
+def test_com_o_cerebro_ligado_a_pergunta_livre_vai_para_ele(indice, monkeypatch):
+    from assessor.agentes.coordenador import _comando_manual
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-teste")
+    get_settings.cache_clear()
+    assert _comando_manual("o que o manual diz sobre grupo?") is None  # o especialista (Claude) responde
+    assert _comando_manual("manual grupo").intencao == "manual"  # "manual <assunto>" curto: trechos, grátis

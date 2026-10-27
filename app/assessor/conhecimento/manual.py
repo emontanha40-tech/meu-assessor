@@ -27,7 +27,7 @@ PARADAS = set("a o as os de da do das dos e em no na nos nas um uma uns umas par
 def _limpar(texto: str) -> str:
     # ligadura "fi" perdida no PDF: o"ciais → oficiais, "nalmente → finalmente
     t = re.sub(r'(?<=[A-Za-zÀ-ÿ])"(?=[a-zà-ÿ])', "fi", texto)
-    t = re.sub(r'(?<=[\s(])"(?=[a-zà-ÿ]{3,})', "fi", t)
+    t = re.sub(r'(?<=[\s(])"(?=[a-zà-ÿ]{2,})', "fi", t)  # também "el → fiel
     t = re.sub(r"-\n(?=[a-zà-ÿ])", "", t)  # palavra quebrada no fim da linha
     linhas = [l for l in t.split("\n") if not re.fullmatch(r"\s*(\d+\s+Manual da Igreja|.*\s[IVXL]+|\d+)\s*", l)]
     return re.sub(r"\s+", " ", " ".join(linhas)).strip()
@@ -79,13 +79,23 @@ def indexar(caminho_pdf: str, destino: Path | None = None) -> int:
     return len(trechos)
 
 
+# palavras da mesma família viram o mesmo radical ("dízimos", "dizimista" → "dizim"; "líder", "liderança" → "lider")
+TAMANHO_RADICAL = 5
+# parentes de sentido: a pergunta "dízimo de quem é líder" também procura "fiel", "oficial", "mordomia"…
+SINONIMOS = {"lider": ("ofici", "anciao"), "ofici": ("lider",), "dizim": ("fiel", "mordo", "devol"),
+             "oferta": ("mordo", "fiel"), "grupo": ("congr",), "membr": ("rol",), "batis": ("batiz",),
+             "nomea": ("eleic", "comis"), "eleic": ("nomea",), "discip": ("censu", "remoc"),
+             "casam": ("matri",), "transf": ("carta",)}
+
+
+def _radical(p: str) -> str:
+    if p.endswith("s") and len(p) > 4:
+        p = p[:-1]
+    return p[:TAMANHO_RADICAL] if len(p) > TAMANHO_RADICAL else p
+
+
 def _termos(texto: str) -> list[str]:
-    out = []
-    for p in normalizar(texto).split():
-        if p in PARADAS or len(p) < 3:
-            continue
-        out.append(p[:-2] if p.endswith("es") and len(p) > 5 else p[:-1] if p.endswith("s") and len(p) > 4 else p)
-    return out
+    return [_radical(p) for p in normalizar(texto).split() if p not in PARADAS and len(p) >= 3]
 
 
 @lru_cache(maxsize=1)
@@ -106,18 +116,24 @@ def buscar(consulta: str, n: int = 4) -> list[dict]:
     if not caminho.is_file():
         return []
     trechos, tfs, df = _carregar(str(caminho))
-    termos = set(_termos(consulta))
+    termos = {t: 1.0 for t in _termos(consulta)}
     if not termos:
         return []
+    for t in list(termos):  # parentes de sentido valem metade
+        for s in SINONIMOS.get(t, ()):
+            termos.setdefault(s, 0.5)
     total, media = len(trechos), sum(sum(tf.values()) for tf in tfs) / max(len(tfs), 1)
     notas = []
     for i, tf in enumerate(tfs):
         tam = sum(tf.values()) or 1
         nota = 0.0
-        for t in termos:
+        achados = 0
+        for t, peso in termos.items():
             if t in tf:
                 idf = math.log(1 + (total - df[t] + 0.5) / (df[t] + 0.5))
-                nota += idf * tf[t] * 2.2 / (tf[t] + 1.2 * (0.25 + 0.75 * tam / media))
+                nota += peso * idf * tf[t] * 2.2 / (tf[t] + 1.2 * (0.25 + 0.75 * tam / media))
+                achados += peso == 1.0
+        nota *= 1 + achados  # trecho que tem VÁRIOS termos da pergunta vale mais que um que repete um só
         if nota:
             notas.append((nota, i))
     escolhidos, paginas = [], set()

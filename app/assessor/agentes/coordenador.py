@@ -252,24 +252,52 @@ RE_MUDAR_ALERTA = re.compile(r"^(?P<acao>ligar|religar|ativar|desligar|desativar
 
 
 RE_MANUAL = re.compile(r"^(o que (o|diz o) )?manual( da igreja)?( diz)?( sobre)?[\s,:-]+(?P<assunto>.{3,})$")
+SISTEMA_MANUAL = """Você é especialista sênior no Manual da Igreja Adventista do Sétimo Dia (edição 2025) e ajuda um \
+pastor. Responda à pergunta dele SOMENTE com base nos trechos do Manual fornecidos abaixo — nunca invente norma.
+- Vá direto ao ponto: comece pela resposta; depois, se ajudar, o detalhe. No máximo umas 10 linhas, português do Brasil.
+- Cite as páginas no texto, assim: (p. 152).
+- Diferencie o que é norma (o Manual diz "deve", "é necessário", foi votado) do que é recomendação.
+- Seja exato com o que o Manual permite e proíbe: não troque "não são eleitos" por "pode ter"; use os termos dele.
+- Se os trechos não respondem à pergunta, diga com clareza que não encontrou isso no Manual e sugira outras palavras.
+- Formato de WhatsApp: *negrito* com um asterisco, listas com "•"; sem títulos com #.
+Responda em JSON: {"resposta": "texto", "paginas": [números das páginas usadas]}"""
 
 
-def _comando_manual(texto: str) -> Resultado | None:
-    """"manual comissão de nomeações": os trechos do Manual da Igreja com página (sem IA, grátis)."""
+def _comando_manual(texto: str, ia: ProvedorIA | None = None) -> Resultado | None:
+    """Pergunta sobre o Manual da Igreja. Com o cérebro novo (Claude) ligado, as perguntas livres vão para ele
+    (busca várias vezes, pensa e cruza com os dados); sem ele, a IA de hoje lê os trechos achados e responde citando
+    as páginas; sem nenhuma IA, mostra os trechos. "manual <assunto>" curto mostra sempre os trechos (grátis)."""
     from assessor.conhecimento import manual
-    t = texto.strip(" ?!.").lower()  # mantém os acentos do assunto (a busca normaliza sozinha)
-    if not (m := RE_MANUAL.match(normalizar(t))) or not (m := RE_MANUAL.match(t) or m):
-        return None
+    t = texto.strip(" ?!.").lower()
+    tn = normalizar(t)
+    if not re.search(r"\bmanual\b", tn) or len(re.sub(r"\b(o|que|diz|manual|da|igreja|sobre)\b", "", tn).strip()) < 3:
+        return None  # sem "manual" na frase, ou sem assunto: não é pergunta sobre o Manual
+    m = RE_MANUAL.match(t) or RE_MANUAL.match(tn)
+    curto = bool(m) and tn.startswith("manual ")  # "manual comissão de nomeações": só os trechos
+    if get_settings().anthropic_api_key and not curto:
+        return None  # o cérebro especialista responde (ferramenta manual_da_igreja)
     if not manual.disponivel():
         return Resultado("manual", "O Manual da Igreja ainda não foi preparado neste computador.")
-    trechos = manual.buscar(m["assunto"], 3)
+    assunto = m["assunto"] if m else t
+    trechos = manual.buscar(assunto, 6 if (ia and not curto) else 3)
     if not trechos:
         return Resultado("manual", "Não achei isso no Manual. Tente outras palavras (ex.: eleição, oficiais, grupo).")
-    linhas = [f"📖 *Manual da Igreja (2025)* — {m['assunto']}"]
-    for tr in trechos:
+    if ia is not None and not curto:
+        material = "\n\n".join(f"[p. {tr['pagina']} — {tr['capitulo']}]\n{tr['texto']}" for tr in trechos)
+        try:
+            chamar = getattr(ia, "json_chat_preciso", None) or ia.json_chat  # norma exige o modelo mais preciso
+            r = chamar(SISTEMA_MANUAL, f"Pergunta do pastor: {texto}\n\nTrechos do Manual:\n{material}")
+            resposta = str(r.get("resposta") or "").strip()
+        except Exception:  # noqa: BLE001 — sem a IA, ainda mostra os trechos
+            resposta = ""
+        if resposta:
+            paginas = sorted({int(p) for p in r.get("paginas") or [] if str(p).isdigit()})
+            fonte = f"Manual da Igreja 2025, p. {', '.join(map(str, paginas))}" if paginas else "Manual da Igreja 2025"
+            return Resultado("manual", f"📖 {resposta}\n\n_Fonte: {fonte}._")
+    linhas = [f"📖 *Manual da Igreja (2025)* — {assunto}"]
+    for tr in trechos[:3]:
         trecho = tr["texto"][:260].rsplit(" ", 1)[0]
         linhas.append(f"\n• *p. {tr['pagina']}* · {tr['capitulo'] or 'Manual'}\n  “…{trecho}…”")
-    linhas.append("\n_Para uma resposta completa, pergunte livremente (ex.: \"grupo pode ter ancião?\")._")
     return Resultado("manual", "\n".join(linhas))
 
 
@@ -322,7 +350,7 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
     for nome, frases in ATALHOS.items():
         if t in frases:
             return _atalho(nome, ctx)
-    if (r := _comando_manual(texto)) is not None:  # "manual comissão de nomeações" (sem IA, não precisa do banco)
+    if (r := _comando_manual(texto, ia)) is not None:  # pergunta sobre o Manual da Igreja (não precisa do banco)
         return r
     if ctx.s is not None:
         if RE_ENVIAR.match(t):
