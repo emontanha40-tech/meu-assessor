@@ -27,7 +27,7 @@ PARADAS = set("a o as os de da do das dos e em no na nos nas um uma uns umas par
 def _limpar(texto: str) -> str:
     # ligadura "fi" perdida no PDF: o"ciais → oficiais, "nalmente → finalmente
     t = re.sub(r'(?<=[A-Za-zÀ-ÿ])"(?=[a-zà-ÿ])', "fi", texto)
-    t = re.sub(r'(?<=[\s(])"(?=[a-zà-ÿ]{2,})', "fi", t)  # também "el → fiel
+    t = re.sub(r'(?<=[\s(])"(?=[a-zà-ÿ]+\b)', "fi", t)  # também "el → fiel, "m → fim
     t = re.sub(r"-\n(?=[a-zà-ÿ])", "", t)  # palavra quebrada no fim da linha
     linhas = [l for l in t.split("\n") if not re.fullmatch(r"\s*(\d+\s+Manual da Igreja|.*\s[IVXL]+|\d+)\s*", l)]
     return re.sub(r"\s+", " ", " ".join(linhas)).strip()
@@ -85,7 +85,9 @@ TAMANHO_RADICAL = 5
 SINONIMOS = {"lider": ("ofici", "anciao"), "ofici": ("lider",), "dizim": ("fiel", "mordo", "devol"),
              "oferta": ("mordo", "fiel"), "grupo": ("congr",), "membr": ("rol",), "batis": ("batiz",),
              "nomea": ("eleic", "comis"), "eleic": ("nomea",), "discip": ("censu", "remoc"),
-             "casam": ("matri",), "transf": ("carta",)}
+             "casam": ("matri",), "transf": ("carta",), "eleit": ("eleic", "manda", "perio"),
+             "anos": ("perio", "manda"), "ancia": ("ofici", "lider"), "mandat": ("perio",),
+             "comis": ("diret",), "reuni": ("admin",), "presid": ("presi",)}
 
 
 def _radical(p: str) -> str:
@@ -141,10 +143,18 @@ def buscar(consulta: str, n: int = 4) -> list[dict]:
         if trechos[i]["pagina"] in paginas:  # um trecho por página, para variar as referências
             continue
         paginas.add(trechos[i]["pagina"])
-        escolhidos.append({**trechos[i], "relevancia": round(nota, 2)})
+        # a IA lê a página inteira (a regra pode continuar no trecho vizinho: "...exceto quando...")
+        escolhidos.append({**trechos[i], "relevancia": round(nota, 2),
+                           "pagina_completa": _pagina_inteira(trechos, trechos[i]["pagina"])})
         if len(escolhidos) == n:
             break
     return escolhidos
+
+
+def _pagina_inteira(trechos: list[dict], pagina: int) -> str:
+    """Junta os trechos da página, sem repetir a sobreposição entre eles."""
+    partes = [t["texto"] for t in trechos if t["pagina"] == pagina]
+    return partes[0] + "".join(p[SOBRA:] for p in partes[1:]) if partes else ""
 
 
 if __name__ == "__main__":

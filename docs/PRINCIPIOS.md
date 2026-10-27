@@ -110,6 +110,7 @@ Quando outros pastores usarem, **cada um enxerga só o próprio distrito**:
 | Comandos sem IA (atalhos, itinerário, alertas, liderança, PDF) | `agentes/coordenador.py`, `agentes/itinerario.py`, `alertas.py`, `pastoral/liderancas.py`, `relatorios/` |
 | O que o pastor ensina (instruções, apelidos) | tabela `preferencia` (`agentes/comandos.py`) |
 | Formatos curtos do WhatsApp | arquivos `*_whatsapp.py` |
+| **Meu Secretário** (especialista no Manual, WhatsApp e aba do app) | `app/assessor/conhecimento/secretario.py`; rota `POST /api/v1/secretario`; aba 📘 no app |
 | Manual da Igreja (base de consulta, especialista) | `app/assessor/conhecimento/manual.py`; PDF e índice em `app/dados/conhecimento/` (fora do Git) |
 | Tipo da igreja (organizada/grupo), essenciais, lista oficial de departamentos | `app/assessor/pastoral/igrejas.py`, `pastoral/liderancas.py` |
 | Corpo (Pastor One) | `app/assessor/web/` + `app/assessor/api/` |
@@ -130,12 +131,19 @@ O sistema deve ficar **mais inteligente que as regras escritas** e buscar melhor
    sugere em uma linha com "💡". **Sugere, não executa.**
 5. **Revisões periódicas com o pastor.** Proposta → aprovação → teste → commit. Nenhuma mudança de comportamento,
    automação nova ou envio a terceiros acontece sozinha.
-6. **Conhecimento institucional cruzado com os dados.** O assessor é **especialista sênior no Manual da Igreja**
+6. **Meu Secretário — o Manual sem erro** (pedido do pastor, 28/10/2026). Especialista sênior no Manual, no WhatsApp
+   ("Meu secretário, …" ou qualquer pergunta com "manual") e numa aba própria do Pastor One. Travas: usa a melhor
+   IA disponível (Claude com esforço alto, que pode buscar de novo; sem a chave, o gpt-4o); antes de buscar, a IA
+   reescreve a pergunta no vocabulário do Manual ("comissão da igreja" = Comissão Diretiva…); a IA lê a página
+   inteira de cada trecho; responde só com o Manual, citando a página; não mistura órgãos (Comissão Diretiva,
+   comissão de nomeações, Reunião Administrativa); toda página citada é conferida contra os trechos lidos (se não
+   bater, sai aviso); no app, cada resposta mostra o trecho original para conferir.
+7. **Conhecimento institucional cruzado com os dados.** O assessor é **especialista sênior no Manual da Igreja**
    (pedido do pastor, 28/10/2026): consulta o Manual (edição 2025), cita capítulo e página, separa norma de
    recomendação e cruza com o distrito. As regras do código seguem o Manual (ex.: grupo não elege diáconos nem
    diaconisas — cap. 5, p. 42). A cada edição nova: reindexar (`python -m assessor.conhecimento.manual <pdf>`).
    A estrutura de departamentos e cargos vem da "Relação de Oficiais Padrão" (em branco). Documentos com nomes
    ou comentários sobre pessoas (ex.: nomeações preenchidas) ficam só no PC: deles se usa só
    a estrutura, nunca nomes nem comentários (nem no código, nem no Git, nem na IA).
-7. **Trocar de IA não apaga o que foi aprendido.** O conhecimento está no banco, nas regras e nos testes; o modelo
+8. **Trocar de IA não apaga o que foi aprendido.** O conhecimento está no banco, nas regras e nos testes; o modelo
    de IA é uma peça trocável (`CLAUDE_MODELO`).

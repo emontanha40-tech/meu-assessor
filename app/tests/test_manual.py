@@ -47,8 +47,10 @@ def test_busca_acha_o_trecho_certo_com_pagina(indice):
 
 
 def test_comando_gratis_no_whatsapp(indice):
-    r = coordenar("o que o manual diz sobre transferência de membros", None, Contexto()).resposta
-    assert r.startswith("📖 *Manual da Igreja (2025)* — transferência de membros") and "*p. 63*" in r
+    r = coordenar("manual transferência de membros", None, Contexto()).resposta  # curto: só os trechos, grátis
+    assert r.startswith("📘 *Meu Secretário*\nTrechos do Manual sobre *transferência de membros*") and "*p. 63*" in r
+    r = coordenar("o que o manual diz sobre transferência de membros", None, Contexto()).resposta  # sem IA
+    assert "trechos do Manual mais próximos" in r and "*p. 63*" in r
     assert coordenar("manual", None, Contexto()).intencao != "manual"  # sem assunto, não é o comando
 
 
@@ -89,7 +91,8 @@ def test_ia_le_os_trechos_e_responde_citando_a_pagina(indice):
         manual._carregar.cache_clear()
         ia = IAFalsa()
         r = coordenar("O que o manual diz sobre dízimos para quem for escolhido líder?", ia, Contexto()).resposta
-        assert r.startswith("📖 Ninguém deve permanecer como líder") and "_Fonte: Manual da Igreja 2025, p. 152._" in r
+        assert r.startswith("📘 *Meu Secretário*\nNinguém deve permanecer como líder")
+        assert "_Fonte: Manual da Igreja 2025, p. 152._" in r
         assert "[p. 152 — Capítulo 12 — Finanças]" in ia.pedidos[0]  # a IA recebe os trechos com a página
     finally:
         TRECHOS.pop()
@@ -99,5 +102,5 @@ def test_com_o_cerebro_ligado_a_pergunta_livre_vai_para_ele(indice, monkeypatch)
     from assessor.agentes.coordenador import _comando_manual
     monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-teste")
     get_settings.cache_clear()
-    assert _comando_manual("o que o manual diz sobre grupo?") is None  # o especialista (Claude) responde
     assert _comando_manual("manual grupo").intencao == "manual"  # "manual <assunto>" curto: trechos, grátis
+    assert _comando_manual("bom dia, tudo bem?") is None  # sem "manual" nem "secretário": não é com ele

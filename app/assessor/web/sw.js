@@ -1,6 +1,6 @@
 // Guarda só a "casca" do aplicativo (páginas, estilo, ícone) para abrir rápido.
 // Os DADOS (/api) nunca são guardados no aparelho: dado pastoral é sensível.
-const CACHE = "pastor-one-v6";
+const CACHE = "pastor-one-v7";
 const CASCA = ["./", "index.html", "estilo.css", "app.js", "graficos.js", "icone.svg", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(CASCA))));

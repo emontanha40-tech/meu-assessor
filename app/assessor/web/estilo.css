@@ -170,3 +170,10 @@ table.quebra td:first-child { min-width: 220px; }
 details.cartao > summary { cursor: pointer; list-style: revert; }
 
 th.grupo-dep { text-align: left; background: rgba(200, 162, 74, .14); color: var(--texto); padding-top: 10px; }
+
+/* Meu Secretário */
+.form-sec textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--linha); background: var(--fundo); color: var(--texto); margin: 6px 0 10px; }
+.pergunta-sec { font-weight: 600; margin: 0 0 8px; }
+.resposta-sec { line-height: 1.55; overflow-wrap: anywhere; }
+.trecho { color: var(--suave); font-size: 13px; }
+.exemplo-sec { margin: 4px 4px 0 0; }

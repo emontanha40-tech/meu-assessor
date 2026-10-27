@@ -187,7 +187,9 @@ def test_rotas_devolvem_os_mesmos_dados_do_assessor(cliente, segredo, fabrica):
 
 def test_api_e_so_leitura():
     escrita = [(r.path, m) for r in rotas.router.routes for m in r.methods if m not in ("GET", "HEAD")]
-    assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"), ("/api/v1/sair", "POST")]
+    # /secretario é POST só para a pergunta ir no corpo; não altera dados (só registra o custo da IA)
+    assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"), ("/api/v1/sair", "POST"),
+                               ("/api/v1/secretario", "POST")]
 
 
 # ---------------- o pastor cria o próprio acesso ----------------
@@ -252,3 +254,17 @@ def test_alertas_no_aplicativo(cliente, segredo):
     r = cliente.get("/api/v1/alertas")
     assert r.status_code == 200 and {t["codigo"] for t in r.json()["tipos"]} >= {"meta", "queda", "dizimo"}
     assert cliente.get("/api/v1/alertas", params={"igreja_id": 999}).status_code == 404
+
+
+def test_meu_secretario_no_aplicativo(cliente, segredo, monkeypatch, tmp_path):
+    from assessor import main as principal
+    from assessor.conhecimento import manual
+    monkeypatch.setenv("DADOS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    monkeypatch.setattr(principal, "obter_ia", lambda: None)
+    assert cliente.post("/api/v1/secretario", json={"pergunta": "grupo pode ter diaconisa?"}).status_code == 401
+    entrar(cliente, segredo)
+    r = cliente.post("/api/v1/secretario", json={"pergunta": "grupo pode ter diaconisa?"})
+    assert r.status_code == 200 and "ainda não foi preparado" in r.json()["resposta"]  # sem o Manual neste teste
+    assert cliente.post("/api/v1/secretario", json={"pergunta": "a"}).status_code == 422
+    manual._carregar.cache_clear()

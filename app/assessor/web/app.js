@@ -488,9 +488,68 @@ async function telaAutomacoes() {
     </div>`;
 }
 
+// ---------------- Meu Secretário: especialista no Manual da Igreja ----------------
+// As conversas ficam só na memória da página (nada guardado no navegador).
+const conversaSecretario = [];
+const EXEMPLOS_SECRETARIO = ["Por quantos anos o ancião é eleito?", "Grupo pode ter diaconisa?",
+  "Quem preside a Comissão Diretiva?", "Como funciona a comissão de nomeações?", "Quando remover um membro do rol?"];
+
+// *negrito* e listas com "•" do texto da IA, depois de escapar tudo (nada de HTML vindo de fora)
+const formatarSecretario = (t) => esc(t).replace(/\*([^*\n]+)\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>");
+
+function blocoResposta(item) {
+  if (item.carregando) return `<div class="cartao"><p class="pergunta-sec">🙋 ${esc(item.pergunta)}</p><p class="vazio">Consultando o Manual…</p></div>`;
+  const d = item.resposta;
+  const trechos = (d.trechos || []).map((t) => `<li><strong>p. ${esc(t.pagina)}</strong> · ${esc(t.capitulo || "Manual")}<br>
+    <span class="trecho">“${esc((t.texto || "").slice(0, 700))}…”</span></li>`).join("");
+  return `<div class="cartao">
+    <p class="pergunta-sec">🙋 ${esc(item.pergunta)}</p>
+    <div class="resposta-sec">📘 ${formatarSecretario(d.resposta || "")}</div>
+    ${d.aviso ? `<p class="alerta">${esc(d.aviso)}</p>` : ""}
+    ${d.paginas?.length ? `<p class="vazio">Fonte: Manual da Igreja 2025, p. ${esc(d.paginas.join(", "))}${d.motor ? ` · IA: ${esc(d.motor)}` : ""}</p>` : ""}
+    ${trechos ? `<details><summary>Conferir no Manual (${(d.trechos || []).length} trecho(s))</summary><ul class="lista-simples">${trechos}</ul></details>` : ""}
+  </div>`;
+}
+
+async function telaSecretario() {
+  const desenhar = () => {
+    $("#lista-sec").innerHTML = conversaSecretario.length
+      ? [...conversaSecretario].reverse().map(blocoResposta).join("")
+      : `<p class="vazio">Pergunte sobre normas e procedimentos da igreja. Ex.: ${EXEMPLOS_SECRETARIO.map((e) => `<button class="botao-claro exemplo-sec" type="button">${esc(e)}</button>`).join(" ")}</p>`;
+    document.querySelectorAll(".exemplo-sec").forEach((b) => b.addEventListener("click", () => { $("#pergunta-sec").value = b.textContent; $("#form-sec").requestSubmit(); }));
+  };
+  $("#conteudo").innerHTML = `<h1>📘 Meu Secretário</h1>
+    <p class="vazio">Especialista no <strong>Manual da Igreja Adventista (edição 2025)</strong>. Responde só com base no Manual, citando a página; quando o Manual não trata do assunto, ele diz. Confira o trecho original embaixo de cada resposta.</p>
+    <form id="form-sec" class="cartao form-sec">
+      <label for="pergunta-sec">Sua pergunta</label>
+      <textarea id="pergunta-sec" rows="3" maxlength="1000" placeholder="Ex.: Grupo pode ter ancião?" required></textarea>
+      <button class="botao" type="submit">Perguntar</button>
+    </form>
+    <div id="lista-sec"></div>`;
+  $("#form-sec").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const pergunta = $("#pergunta-sec").value.trim();
+    if (pergunta.length < 3) return;
+    const item = { pergunta, carregando: true };
+    conversaSecretario.push(item);
+    $("#pergunta-sec").value = "";
+    desenhar();
+    try {
+      item.resposta = await api("/secretario", { method: "POST", body: JSON.stringify({ pergunta }) });
+    } catch (e) {
+      if (e instanceof PrecisaEntrar) return mostrarLogin();
+      item.resposta = { resposta: `Não consegui consultar agora: ${e.message}`, trechos: [], paginas: [] };
+    }
+    item.carregando = false;
+    desenhar();
+  });
+  desenhar();
+  return null;
+}
+
 // ---------------- navegação ----------------
 const TELAS = { painel: telaPainel, igrejas: telaIgrejas, membros: telaMembros, aniversarios: telaAniversarios, visitas: telaVisitas,
-  agenda: telaAgenda, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
+  agenda: telaAgenda, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
 const nomeIgreja = (id) => estado.igrejas.find((i) => String(i.id) === String(id))?.nome || "";
 
 function escolherIgreja(id) {

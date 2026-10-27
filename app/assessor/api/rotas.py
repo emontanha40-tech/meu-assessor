@@ -354,6 +354,24 @@ def automacoes_painel(_=Depends(sessao_valida), s: Session = Depends(banco)) -> 
     return automacoes.dados_painel(s, agora())
 
 
+# ---------------- Meu Secretário (especialista no Manual da Igreja) ----------------
+
+class Pergunta(BaseModel):
+    pergunta: str
+
+
+@router.post("/secretario")
+def secretario_perguntar(p: Pergunta, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    """Pergunta ao Meu Secretário. POST só porque a pergunta vai no corpo (nada de texto do pastor na URL):
+    não altera dados do assessor; só registra o custo da IA, como toda pergunta."""
+    from assessor.conhecimento import secretario
+    from assessor.main import obter_ia
+    pergunta = p.pergunta.strip()
+    if len(pergunta) < 3:
+        raise HTTPException(422, "escreva a pergunta")
+    return secretario.responder(pergunta[:1000], obter_ia(), s)
+
+
 @router.get("/alertas")
 def alertas_ligados(igreja_id: int | None = None, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
     return alertas.dados_alertas(s, agora(), _igreja(s, igreja_id))
