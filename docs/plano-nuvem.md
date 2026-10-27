@@ -67,7 +67,8 @@ segurança externa (etapa K).
 - **Provedor (recomendado ao pastor, 27/10/2026): AWS, região São Paulo** — começa num servidor Lightsail (preço
   fixo) e cresce dentro da AWS (servidores maiores, banco gerenciado, cópias no S3) quando houver outros pastores.
 - **Domínio — escolhido pelo pastor (27/10/2026): `pastorone.com.br`**, marca do produto; o app fica em
-  `app.pastorone.com.br`. Registrado pelo pastor no registro.br, no nome dele. (`meuassessor.com.br` já tinha dono.)
+  `app.pastorone.com.br`. Registrado **já no CPF da esposa** (conta dela no registro.br), para não precisar
+  transferir depois. (`meuassessor.com.br` já tinha dono.)
 - **Titularidade**: tudo começa no nome do pastor e depois passa para o **CPF da esposa**, que fará a venda (CNPJ
   só se for preciso). Ao transferir, trocar o titular de: domínio (registro.br), conta AWS, contas de IA
   (Anthropic, OpenAI), repositório no GitHub; e configurar a marca dela no sistema.
