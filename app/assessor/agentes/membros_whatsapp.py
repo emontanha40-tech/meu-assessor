@@ -4,6 +4,9 @@ from datetime import date
 from assessor.comum import MESES, telefone_legivel as _telefone_legivel
 
 MAX_LISTA = 40  # nomes por mensagem no grupo; os dados (para o aplicativo) trazem a lista completa
+MAX_DEPTOS = 10
+MAX_LIDERES = 15  # liderança: acima disso, só a contagem por departamento (WhatsApp curto)
+APP_LIDERANCA = "📱 Lista completa, com contatos, no app Pastor One (ficha da igreja → Liderança)."
 
 
 def ficha(p: dict) -> str:
@@ -43,6 +46,8 @@ def pessoa(d: dict) -> str:
 
 
 def por_cargo(d: dict) -> str:
+    """Curto (regra do WhatsApp curto, 26/10/2026): uma linha por pessoa, até MAX_LIDERES; acima disso, a
+    contagem por departamento. A lista completa, com contatos, fica no app (ficha da igreja → Liderança)."""
     if not d["valido"]:
         return "Não reconheci esse cargo. Exemplos: anciãos, diáconos, tesoureiro, diretor de jovens, professores."
     pessoas = d["pessoas"]
@@ -50,17 +55,24 @@ def por_cargo(d: dict) -> str:
         return f"Ninguém como {d['titulo'].lower()} em {d['onde']} no cadastro."
     plural = "pessoa" if len(pessoas) == 1 else "pessoas"
     saida = [f"*{d['titulo']} — {d['onde']}* ({len(pessoas)} {plural})"]
-    for p in pessoas[:MAX_LISTA]:
+    if len(pessoas) > MAX_LIDERES:
+        por_depto: dict[str, set] = {}
+        for p in pessoas:
+            for c in p["cargos"]:
+                por_depto.setdefault(c["departamento"] or "Outros", set()).add(p["id"])
+        deptos = sorted(por_depto.items(), key=lambda x: (-len(x[1]), x[0]))
+        saida += [f"• {dep}: {len(ids)}" for dep, ids in deptos[:MAX_DEPTOS]]
+        if len(deptos) > MAX_DEPTOS:
+            saida.append(f"• … e mais {len(deptos) - MAX_DEPTOS} departamentos")
+        saida.append("\nPeça um grupo para ver os nomes (ex.: *anciãos da central*).")
+        saida.append(APP_LIDERANCA)
+        return "\n".join(saida)
+    for p in pessoas:
         contato = _telefone_legivel(p["whatsapp"]) if p["whatsapp"] else "sem WhatsApp"
         igreja = f" ({p['igreja']})" if d["por_igreja"] else ""
-        saida.append(f"\n*{p['nome']}*{igreja} · {contato}")
-        for c in p["cargos"]:
-            outra = f" ({c['outra_igreja']})" if d["por_igreja"] and c["outra_igreja"] else ""
-            saida.append(f"   • {c['cargo']} – {c['departamento']}{outra}")
-    if len(pessoas) > MAX_LISTA:
-        saida.append(f"\n… e mais {len(pessoas) - MAX_LISTA} pessoas. Filtra por igreja ou cargo pra ver todos.")
+        cargos = ", ".join(dict.fromkeys(c["cargo"] for c in p["cargos"]))
+        saida.append(f"• *{p['nome']}*{igreja} · {contato} · {cargos}")
     return "\n".join(saida)
-
 
 def contar(d: dict) -> str:
     texto = f"*{d['total']}* {d['descricao']}."

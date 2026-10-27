@@ -104,9 +104,9 @@ def test_meu_itinerario_junta_google_e_pdf(s, api):
     coordenar("itinerário", None, ctx(s, api, IAExtracao(ITINERARIO)))
     coordenar("sim", None, ctx(s, api))
     r = coordenar("meu itinerário", None, ctx(s, api)).resposta
-    assert r.startswith("*Itinerário pastoral — próximos 60 dias*")
-    assert "02/11–07/11 Semana de Oração em Uraí @ IASD Uraí" in r and "21/11 10:00–11:00 Batismo Sertaneja" in r
-    assert "14/11 19:30–21:00 Pregação Culto Jovem" in r  # já estava no Google, mas é parte do itinerário
+    assert r.startswith("🗓️ *Itinerário — próximos 30 dias*")  # por semana e dia (pedido do pastor, 27/10/2026)
+    assert "• 02/11 a 07/11 · *IASD Uraí*: Semana de Oração" in r and "• sáb 21 · 10:00 Batismo Sertaneja" in r
+    assert "• sáb 14 · *IASD Central*: 19:30 Pregação Culto Jovem" in r  # já estava no Google, mas é do itinerário
     assert r.count("Pregação") == 1  # e não repete com o evento do Google
 
 

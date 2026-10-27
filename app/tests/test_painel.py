@@ -58,19 +58,24 @@ def test_referencias_dizem_a_data_de_cada_fonte(s):
 
 def test_ficha_da_igreja_cruza_acms_powerbi_e_grupo(s):
     sert = s.scalar(select(Igreja).filter_by(nome="Sertaneja"))
+    # no WhatsApp: curta (o essencial); o resto vai para o app pelos mesmos dados
     r = painel.ficha_igreja(s, sert, HOJE)
-    assert "👥 *9 membros* (ACMS): 8 frequentes · 1 a resgatar" in r
-    assert "3 de 10 a 30 anos · 1 batizados nos últimos 12 meses · 1 com cargo · 3 aniversariantes em outubro" in r
-    assert "🏔️ *7Mount*: C1S1 *509 pts · Monte Moriá* (+21 no mês) · Integrados nível 4" in r
-    assert "o que se repete nos dois boletins vale o mais atualizado: Integrados de 16/10)" in r
-    assert "   • Dizimistas mês: 46%\n" in r  # o mesmo indicador aparece uma vez, do boletim mais novo
+    assert "👥 9 membros · 8 frequentes · 1 a resgatar" in r
+    assert "🏔️ 7Mount: C1S1 509 pts · Monte Moriá (+21 no mês) · Integrados nível 4" in r
+    assert "📊 Dizimistas 46% · Comunhão 0%" in r  # o mesmo indicador uma vez, do boletim mais novo
     assert "45,7%" not in r
-    assert "   • Membros engajados: 48,8% (5) 735pts" in r  # só o C1S1 tem: fica o dele
-    assert "Mais pontos a ganhar (C1S1): Comunhão (0), Membros engajados (735), Dizimistas mês (877)" in r
-    assert "8 frequentes no ACMS e 5 engajados no Power BI: cerca de 3 frequentes" in r
-    assert "Comunhão em 0% com 8 frequentes" in r
-    assert "1 visitas em outubro · 0 estudos ativos · 8 membros sem visita nos últimos 90 dias" in r
-    assert r.endswith("(atualizado 16/10)_")
+    assert "🔎 3 frequentes ainda sem dízimo regular no Power BI" in r
+    assert "⚠️ Comunhão em 0%: chamada da ES provavelmente não lançada" in r
+    assert "🏠 1 visitas em outubro · 0 estudos ativos" in r and "Ficha completa" in r
+    assert len(r.splitlines()) <= 12 and r.endswith("(atualizado 16/10)_")
+    d = painel.dados_ficha_igreja(s, sert, HOJE)
+    c = d["cadastro"]
+    assert (c["novas_geracoes"], c["batizados_12m"], c["com_cargo"], c["aniversariantes_mes"]) == (3, 1, 1, 3)
+    ind = {i["codigo"]: i["fontes"] for i in d["indicadores"]}
+    assert [f["valor"] for f in ind["dizimistas"]] == [46]  # só o mais atualizado (Integrados de 16/10)
+    assert (ind["engajados"][0]["valor"], ind["engajados"][0]["pessoas"], ind["engajados"][0]["pontos"]) == (48.8, 5, 735)
+    assert [f["nome"] for f in d["c1s1"]["mais_pontos_a_ganhar"]] == ["Comunhão", "Membros engajados", "Dizimistas mês"]
+    assert d["acompanhamento"]["sem_visita_90d"] == 8
 
 
 def test_igreja_fora_do_c1s1_avisa(s):
@@ -135,8 +140,12 @@ def test_ficha_e_distrito_trazem_fidelidade_e_es_por_igreja(s):
                                                                      "participacao_es": {"valor": 50}}}]})
     s.commit()
     r = painel.ficha_igreja(s, sert, HOJE)
-    assert "💰 *Fidelidade* (ACMS, 12 meses)\n   Dízimo: 6 recorrentes · 3 pontuais · de 9 (regulares 4+: 67%)" in r
-    assert "📖 Escola Sabatina (set/2026, Minha ES): 9 matriculados · 2 vieram ao menos uma vez" in r
+    assert "💰 Dízimo regular (ACMS, 4+ meses em 12): 67%" in r
+    f = painel.dados_ficha_igreja(s, sert, HOJE)
+    diz = f["fidelidade"]["dizimo"]
+    assert (diz["recorrentes"], diz["pontuais"], diz["total"]) == (6, 3, 9)
+    es = f["escola_sabatina"]
+    assert (es["fonte"], es["matriculados"], es["vieram"]) == ("Minha ES", 9, 2)
     d = painel.visao_distrito(s, HOJE)
     assert "• Sertaneja: 9 · 89% · 509 pts · 46% · — · 66% · 67%" in d
     assert "• Uraí: 1 · 0% · sem C1S1 · 62% · — · 58% · —" in d
@@ -207,9 +216,10 @@ def test_comunhao_mostra_as_duas_contas(s):
     leituras.gravar(s, {"periodo": "2026-09", "boletim": "bim", "origem": "Power BI BIM, atualizado em 16/10/2026",
                         "igrejas": [{"nome": "Sertaneja", "indicadores": {"dizimistas": {"valor": 46},
                                                                           "comunhao": {"valor": 44}}}]})
-    r = painel.ficha_igreja(s, s.scalar(select(Igreja).filter_by(nome="Sertaneja")), HOJE)
-    assert ("   • Comunhão: 44% diária, dos batizados (Integrados) · 0% 0pts de quem responde a chamada (C1S1)"
-            in r)
+    d = painel.dados_ficha_igreja(s, s.scalar(select(Igreja).filter_by(nome="Sertaneja")), HOJE)
+    com = next(i["fontes"] for i in d["indicadores"] if i["codigo"] == "comunhao")
+    assert [(f["valor"], f["definicao"], f["boletim"]) for f in com] == [
+        (44, "diária, dos batizados", "bim"), (0, "de quem responde a chamada", "c1s1")]
 
 
 def test_numeros_ficam_ligados_a_igreja_do_cadastro(s):

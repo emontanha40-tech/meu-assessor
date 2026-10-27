@@ -69,10 +69,21 @@ Agenda, rotina, aniversários do dia e comandos rápidos ficam como estão.
 
 | Etapa | Entrega | Como saber que deu certo |
 |---|---|---|
-| **H1. WhatsApp curto** | limite de ~15 linhas; versões curtas da agenda anual, calendário, liderança grande e ficha da igreja; tela **Agenda ANP** no app | nenhuma resposta longa no grupo; o detalhe está no app |
+| **H1. WhatsApp curto** ✅ (27/10/2026) | limite de ~15 linhas; versões curtas da agenda anual, calendário, liderança grande e ficha da igreja; tela **Agenda ANP** no app | nenhuma resposta longa no grupo; o detalhe está no app |
 | **H2. IA com ferramentas (só consultas)** | IA nova para tudo que não é atalho; ferramentas de leitura; 🔒 direto ao pastor | teste com 50 frases reais do histórico do grupo: a IA nova acerta mais que a atual |
 | **H3. Ações pela IA** | a IA prepara agenda, visita, gasto e felicitação como confirmação pendente | nada é feito sem "sim" |
 | **H4. Conhecimento geral e app** | respostas gerais (sermão, texto, dúvida); pesquisa na internet, se aprovada; caixa "Pergunte ao assessor" no Pastor One | mesma resposta no WhatsApp e no app |
+
+### O que a H1 entregou (27/10/2026)
+
+- Agenda de período longo (mês): uma linha por compromisso, no máximo 15; o que se repete 3+ vezes no período
+  (rotina) sai da lista; evento de vários dias aparece uma vez; "📱 período completo no app".
+- **Itinerário** (`agentes/itinerario.py`, sem IA): só o período pedido ("de novembro", "deste mês", "da semana
+  que vem"; sem período = 30 dias), numerado por semana (domingo a sábado) e por dia, o lugar uma vez só por dia.
+- Liderança: até 15 pessoas, uma linha por pessoa; acima disso, contagem por departamento.
+- Ficha da igreja: ~9 linhas com o essencial. Alertas: uma linha por tipo.
+- App: Agenda com período (7 dias, este mês, próximo mês) e categoria (ANP, Associação, itinerário…);
+  quadro **Liderança** na ficha da igreja.
 
 ## 6. Decisões do pastor
 

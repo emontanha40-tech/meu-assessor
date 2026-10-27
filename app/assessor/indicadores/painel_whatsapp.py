@@ -6,7 +6,7 @@ o aplicativo use os mesmos dados com a sua própria tela.
 from datetime import date
 
 from assessor.comum import MESES, mes_curto, pct
-from assessor.indicadores.catalogo import BOLETINS, ROTULOS
+from assessor.indicadores.catalogo import BOLETINS
 from assessor.mordomia.fidelidade_whatsapp import categorias
 
 CLASSES = (("frequentes", "frequentes"), ("nao_frequentes", "não frequentes"), ("a_resgatar", "a resgatar"),
@@ -57,31 +57,6 @@ def _setemount(d: dict) -> list[str]:
     return ["🏔️ *7Mount*: " + " · ".join(partes)]
 
 
-def _fonte(f: dict, varias: bool) -> str:
-    pessoas = f" ({f['pessoas']})" if f["pessoas"] is not None else ""
-    pts = f" {f['pontos']}pts" if f["pontos"] is not None else ""
-    if not varias:
-        return f"{pct(f['valor'])}{pessoas}{pts}"
-    base = f" {f['definicao']}" if f["definicao"] else ""
-    return f"{pct(f['valor'])}{pessoas}{pts}{base} ({ROTULOS[f['boletim']]})"
-
-
-def _indicadores(d: dict) -> list[str]:
-    if not d["indicadores"]:
-        return []
-    m = d["mais_atualizado"]
-    quando = f" de {date.fromisoformat(m['atualizado']):%d/%m}" if m and m["atualizado"] else ""
-    linhas = [f"📊 *Indicadores* (Power BI; o que se repete nos dois boletins vale o mais atualizado: "
-              f"{ROTULOS[m['boletim']]}{quando})" if m else "📊 *Indicadores* (Power BI)"]
-    for i in d["indicadores"]:
-        varias = len(i["fontes"]) > 1
-        linhas.append(f"   • {i['nome']}: " + " · ".join(_fonte(f, varias) for f in i["fontes"]))
-    fracos = d["c1s1"]["mais_pontos_a_ganhar"] if d["c1s1"] else []
-    if fracos:
-        linhas.append("   🎯 Mais pontos a ganhar (C1S1): " + ", ".join(f"{f['nome']} ({f['pontos']})" for f in fracos))
-    return linhas
-
-
 def _fidelidade(f: dict) -> list[str]:
     linhas = [f"   {rot}: {categorias(r, tipo)} · de {r['total']} (regulares 4+: "
               f"{round(100 * r['regulares'] / r['total'])}%)"
@@ -89,35 +64,38 @@ def _fidelidade(f: dict) -> list[str]:
     return ["💰 *Fidelidade* (ACMS, 12 meses)", *linhas] if linhas else []
 
 
-def _escola_sabatina(e: dict | None) -> list[str]:
-    if not e:
-        return []
-    return [f"📖 Escola Sabatina ({mes_curto(e['periodo'])}, {e['fonte']}): {e['matriculados']} matriculados · "
-            f"{e['vieram']} vieram ao menos uma vez · {e['todos_sabados']} todos os sábados · "
-            f"{e['com_licao']} com lição · {e['discipulando']} discipulando"]
-
-
-def _cruzamentos(cs: list[dict]) -> list[str]:
-    out = []
-    for c in cs:
-        if c["tipo"] == "frequentes_sem_engajar":
-            out.append(f"🔎 {c['frequentes']} frequentes no ACMS e {c['engajados']} engajados no Power BI: cerca de "
-                       f"{c['falta']} frequentes ainda não dizimaram 4 vezes em 12 meses.")
-        elif c["tipo"] == "chamada_es_nao_lancada":
-            out.append(f"⚠️ {'Comunhão' if c['indicador'] == 'comunhao' else 'Missão'} em 0% com {c['frequentes']} "
-                       "frequentes: provável chamada da Escola Sabatina não lançada.")
-    return out
+APP_FICHA = "📱 Ficha completa (todos os indicadores, fidelidade, ES e liderança) no app Pastor One."
+PRINCIPAIS = (("dizimistas", "Dizimistas"), ("comunhao", "Comunhão"), ("presenca_es", "Presença ES"))
 
 
 def ficha_igreja(d: dict) -> str:
-    linhas = [f"⛪ *{d['igreja']['nome']}*", *_cadastro(d["cadastro"])]
-    linhas += _setemount(d)
-    linhas += _indicadores(d)
-    linhas += _fidelidade(d["fidelidade"])
-    linhas += _escola_sabatina(d["escola_sabatina"])
-    linhas += _cruzamentos(d["cruzamentos"])
-    linhas += _acompanhamento(d["acompanhamento"])
-    return "\n".join(linhas + ["", referencias(d["referencias"])])
+    """Curta (regra do WhatsApp curto, 26/10/2026): o essencial em ~8 linhas; o resto fica no app."""
+    linhas = [f"⛪ *{d['igreja']['nome']}*"]
+    c = d["cadastro"]
+    if c["membros"]:
+        cl = c["classes"]
+        linhas.append(f"👥 {c['membros']} membros · {cl['frequentes']} frequentes"
+                      + (f" · {cl['a_resgatar']} a resgatar" if cl["a_resgatar"] else ""))
+    else:
+        linhas.append("👥 Sem membros no cadastro do ACMS.")
+    linhas += [x.replace("*", "") for x in _setemount(d)]
+    por_codigo = {i.get("codigo"): i for i in d["indicadores"]}
+    principais = [f"{rot} {pct(por_codigo[cod]['fontes'][0]['valor'])}" for cod, rot in PRINCIPAIS
+                  if cod in por_codigo]
+    if principais:
+        linhas.append("📊 " + " · ".join(principais))
+    f = d["fidelidade"].get("dizimo")
+    if f and f["total"]:
+        linhas.append(f"💰 Dízimo regular (ACMS, 4+ meses em 12): {round(100 * f['regulares'] / f['total'])}%")
+    zeradas = [("Comunhão" if x["indicador"] == "comunhao" else "Missão") for x in d["cruzamentos"]
+               if x["tipo"] == "chamada_es_nao_lancada"]
+    linhas += [f"🔎 {x['falta']} frequentes ainda sem dízimo regular no Power BI" for x in d["cruzamentos"]
+               if x["tipo"] == "frequentes_sem_engajar"]
+    if zeradas:
+        linhas.append(f"⚠️ {' e '.join(zeradas)} em 0%: chamada da ES provavelmente não lançada")
+    a = d["acompanhamento"]
+    linhas.append(f"🏠 {a['visitas_mes']} visitas em {MESES[a['mes'] - 1]} · {a['estudos_ativos']} estudos ativos")
+    return "\n".join(linhas + ["", APP_FICHA, referencias(d["referencias"])])
 
 
 def _linha_igreja(i: dict) -> str:

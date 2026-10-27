@@ -87,7 +87,10 @@ const pctInt = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "Sem dados");
 const valorPct = (v) => (v == null ? SEM : esc(pct(v)));
 const classeMeta = (v) => (v == null ? "" : v >= 50 ? "bom" : v >= 30 ? "medio" : "baixo");
 const reais = (v) => (v == null ? "Sem dados" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }));
-const DIAS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+// 5543999990001 → (43) 99999-0001 (o mesmo formato do WhatsApp)
+const telefone = (n) => { const d = String(n).replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  return d.length >= 10 ? `(${d.slice(0, 2)}) ${d.slice(2, -4)}-${d.slice(-4)}` : String(n); };
+const DIAS = ["domingo","segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 const nomeDia = (iso) => { const d = new Date(`${iso}T12:00:00`); return `${DIAS[d.getDay()]}, ${diaMes(iso)}`; };
 
 function selo(boletim) { return `<span class="selo oficial" title="Número oficial do Power BI">${esc(ROTULO_BOLETIM[boletim] || boletim)}</span>`; }
@@ -189,7 +192,8 @@ async function telaIgrejas() {
 }
 
 async function telaFicha(id) {
-  const [d, al] = await Promise.all([api(`/igrejas/${id}`), api(`/alertas?igreja_id=${Number(id)}`)]);
+  const [d, al, lid] = await Promise.all([api(`/igrejas/${id}`), api(`/alertas?igreja_id=${Number(id)}`),
+    api(`/lideres?igreja_id=${Number(id)}`)]);
   const c = d.cadastro, cl = c.classes || {};
   const g = d.c1s1?.geral, b = d.bim?.geral;
   const indic = d.indicadores.map((i) => {
@@ -221,7 +225,8 @@ async function telaFicha(id) {
       <div class="cartao"><h2>Acompanhamento</h2>
         <p class="num">${d.acompanhamento.visitas_mes} visitas no mês · ${d.acompanhamento.estudos_ativos} estudos ativos · ${d.acompanhamento.sem_visita_90d} membros sem visita há 90 dias</p>
         ${fonte("o que você registrou no grupo")}</div>
-    </div>`;
+    </div>
+    ${cartaoLideranca(lid)}`;
   $("#voltar").addEventListener("click", () => escolherIgreja(""));
   return d.referencias;
 }
@@ -313,27 +318,62 @@ async function telaVisitas() {
     <p class="vazio">"Visitas pendentes" (visitas agendadas) ainda não existe no assessor: por enquanto aparecem os membros sem visita há mais tempo.</p>`;
 }
 
+// Agenda: período e categoria escolhidos na tela (o WhatsApp mostra só a lista curta de períodos longos)
+const PERIODOS_AGENDA = { semana: "Próximos 7 dias", mes: "Este mês", proximo: "Próximo mês" };
+const CATEGORIAS_AGENDA = { "": "Todas", anp: "ANP (associação + eventos)", associacao: "Agenda da Associação",
+  eventos: "Calendário de eventos", itinerario: "Itinerário pastoral", reunioes: "Reuniões e comissões",
+  visitas: "Visitas", estudos: "Estudos bíblicos", pessoal: "Pessoal e família", distritais: "Compromissos distritais",
+  rotina: "Rotina semanal" };
+
 async function telaAgenda() {
-  const hoje = new Date();
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const fim = new Date(hoje.getTime() + 6 * 86400000);
+  const periodo = sessionStorage.getItem("agenda_periodo") || "semana";
+  const categoria = sessionStorage.getItem("agenda_categoria") || "";
+  const semRotina = sessionStorage.getItem("agenda_sem_rotina") !== "nao";
+  const hoje = new Date();
+  let ini = hoje, fim = new Date(hoje.getTime() + 6 * 86400000);
+  if (periodo === "mes") { ini = new Date(hoje.getFullYear(), hoje.getMonth(), 1); fim = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0); }
+  if (periodo === "proximo") { ini = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 1); fim = new Date(hoje.getFullYear(), hoje.getMonth() + 2, 0); }
+  const opcoes = (obj, atual) => Object.entries(obj).map(([v, r]) => `<option value="${esc(v)}" ${v === atual ? "selected" : ""}>${esc(r)}</option>`).join("");
+  const controles = `<div class="controles"><h1>📅 Agenda</h1>
+    <label>Período<select id="ag-periodo">${opcoes(PERIODOS_AGENDA, periodo)}</select></label>
+    <label>Categoria<select id="ag-categoria">${opcoes(CATEGORIAS_AGENDA, categoria)}</select></label>
+    <label class="marcar"><input type="checkbox" id="ag-sem-rotina" ${semRotina ? "checked" : ""}> Ocultar o que se repete 3+ vezes (rotina)</label></div>`;
+  const ligar = () => {
+    $("#ag-periodo").addEventListener("change", (e) => { sessionStorage.setItem("agenda_periodo", e.target.value); mostrar(); });
+    $("#ag-categoria").addEventListener("change", (e) => { sessionStorage.setItem("agenda_categoria", e.target.value); mostrar(); });
+    $("#ag-sem-rotina").addEventListener("change", (e) => { sessionStorage.setItem("agenda_sem_rotina", e.target.checked ? "sim" : "nao"); mostrar(); });
+  };
   let d;
   try {
-    d = await api(`/agenda?inicio=${iso(hoje)}&fim=${iso(fim)}`);
+    d = await api(`/agenda?inicio=${iso(ini)}&fim=${iso(fim)}${categoria ? `&categoria=${encodeURIComponent(categoria)}` : ""}`);
   } catch (e) {
     if (e instanceof PrecisaEntrar) throw e;
-    $("#conteudo").innerHTML = `<h1>Agenda</h1><p class="cartao vazio">Sem dados: ${esc(e.message)}.</p>`;
+    $("#conteudo").innerHTML = `${controles}<p class="cartao vazio">Sem dados: ${esc(e.message)}.</p>`;
+    ligar();
     return null;
   }
-  const dias = d.agenda.dias.map((dia) => `<div class="dia"><h3>${esc(nomeDia(dia.data))}</h3>
+  // a mesma regra do WhatsApp: o que se repete 3+ vezes no período é rotina (oração, exercício, almoço…)
+  const vezes = {};
+  d.agenda.dias.forEach((dia) => dia.eventos.forEach((e) => { vezes[e.titulo] = (vezes[e.titulo] || 0) + 1; }));
+  const ocultar = (e) => semRotina && categoria !== "rotina" && vezes[e.titulo] >= 3;
+  const ocultos = new Set(Object.keys(vezes).filter((t) => semRotina && categoria !== "rotina" && vezes[t] >= 3));
+  const dias = d.agenda.dias.map((dia) => {
+    const evs = dia.eventos.filter((e) => !ocultar(e));
+    if (!evs.length && !dia.pausa && periodo !== "semana") return "";
+    return `<div class="dia"><h3>${esc(nomeDia(dia.data))}</h3>
     ${dia.pausa ? `<p class="alerta">🏖️ Rotina pausada: ${esc(dia.pausa)}</p>` : ""}
-    ${dia.eventos.length ? `<table><tbody>${dia.eventos.map((e) => `<tr><td class="num">${e.dia_inteiro ? "dia todo" : `${esc(hora(e.inicio))}–${esc(hora(e.fim))}`}</td>
+    ${evs.length ? `<table class="quebra"><tbody>${evs.map((e) => `<tr><td class="num">${e.dia_inteiro ? "dia todo" : `${esc(hora(e.inicio))}–${esc(hora(e.fim))}`}</td>
       <td>${esc(e.titulo)}</td><td class="vazio">${esc(e.calendario)}</td></tr>`).join("")}</tbody></table>`
-      : dia.pausa ? "" : `<p class="vazio">nada marcado</p>`}</div>`).join("");
-  const conflitos = d.agenda.conflitos.length ? `<div class="cartao"><h2>⚠️ Conflitos</h2><ul>${d.agenda.conflitos.map((c) =>
+      : dia.pausa ? "" : `<p class="vazio">nada marcado</p>`}</div>`;
+  }).join("");
+  const conflitos = d.agenda.conflitos.length && periodo === "semana" ? `<div class="cartao"><h2>⚠️ Conflitos</h2><ul>${d.agenda.conflitos.map((c) =>
     `<li>${esc(DIAS[(c.dia_semana + 1) % 7])} ${esc(hora(c.inicio))}–${esc(hora(c.fim))}: ${esc(c.a)} × ${esc(c.b)}</li>`).join("")}</ul>
     <p class="vazio">Nada é mudado sem você pedir no grupo.</p></div>` : "";
-  $("#conteudo").innerHTML = `<h1>Agenda — próximos 7 dias</h1>${conflitos}<div class="cartao">${dias}</div>${fonte("Google Agenda (consultada agora), com as pausas do itinerário")}`;
+  const nota = ocultos.size ? `<p class="vazio">Ocultos: ${ocultos.size} compromissos que se repetem (${esc([...ocultos].slice(0, 6).join(", "))}${ocultos.size > 6 ? "…" : ""}).</p>` : "";
+  $("#conteudo").innerHTML = `${controles}${conflitos}<div class="cartao">${dias || `<p class="vazio">Nada marcado nesse período.</p>`}${nota}</div>
+    ${fonte("Google Agenda (consultada agora), com as pausas do itinerário")}`;
+  ligar();
   return null;
 }
 
@@ -390,6 +430,17 @@ async function telaIndicadores() {
     <div class="cartao"><h2>Evolução mês a mês</h2>${linhas(series)}</div>`;
   $("#sel-indicador").addEventListener("change", (e) => { sessionStorage.setItem("indicador", e.target.value); mostrar(); });
   return d.referencias;
+}
+
+// Liderança completa da igreja (no WhatsApp, acima de 15 pessoas, vai só a contagem por departamento)
+function cartaoLideranca(l) {
+  if (!l.pessoas.length) return `<div class="cartao"><h2>👔 Liderança</h2><p class="vazio">Sem cargos no cadastro do ACMS.</p></div>`;
+  const linhas = l.pessoas.map((p) => `<tr><td><strong>${esc(p.nome)}</strong></td>
+    <td class="num">${p.whatsapp ? esc(telefone(p.whatsapp)) : `<span class="vazio">sem WhatsApp</span>`}</td>
+    <td>${p.cargos.map((c) => `${esc(c.cargo)} – ${esc(c.departamento)}${c.outra_igreja ? ` (${esc(c.outra_igreja)})` : ""}`).join("<br>")}</td></tr>`).join("");
+  return `<details class="cartao"><summary><h2 style="display:inline">👔 Liderança (${l.pessoas.length})</h2></summary>
+    <div class="tabela-rolagem"><table class="quebra"><thead><tr><th>Nome</th><th>WhatsApp</th><th>Cargos</th></tr></thead><tbody>${linhas}</tbody></table></div>
+    ${fonte("cadastro do ACMS")}</details>`;
 }
 
 // ---------------- alertas e automações (etapa G) ----------------

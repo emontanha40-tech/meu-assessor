@@ -98,22 +98,21 @@ def test_prefixo_de_nome_e_sem_acento(s):
 def test_cargo_com_e_sem_igreja(s):
     r, _ = perguntar(s, "anciãos de Sertaneja", {"acao": "cargo", "cargos": ["Ancião(a)"], "igreja": "Sertaneja"})
     assert r.startswith("*Anciãos — Sertaneja* (1 pessoa)")  # reconhecido direto, sem IA
-    assert "*João Pereira* · sem WhatsApp\n   • Ancião(a) – Ancionato/Diretoria" in r
+    assert "• *João Pereira* · sem WhatsApp · Ancião(a)" in r  # uma linha por pessoa
     r, _ = perguntar(s, "diretor de jovens", {"acao": "cargo", "cargos": ["Diretor(a)", "Diretor"],
                                               "departamentos": ["Sociedade de Jovens Adventistas"]})
     assert r.startswith("*Direção — Jovens — distrito* (1 pessoa)")  # só o diretor, sem associados
-    assert "*Keila Fernandes Dos Anjos* (Uraí) · (43) 99999-0001\n   • Diretor(a) – Sociedade de Jovens Adventistas" in r
+    assert "• *Keila Fernandes Dos Anjos* (Uraí) · (43) 99999-0001 · Diretor(a)" in r
 
 
 def test_lideres_e_oficiais_agrupa_por_pessoa(s):
     r, _ = perguntar(s, "quem são os líderes oficiais de Sertaneja", {"acao": "oficiais", "igreja": "Sertaneja"})
     assert r.startswith("*Líderes e oficiais — Sertaneja* (2 pessoas)")
-    assert r.count("Keila Fernandes Dos Anjos") == 1 and "   • Professor(a) – Escola Sabatina" in r
+    assert r.count("Keila Fernandes Dos Anjos") == 1 and "Dos Anjos* · (43) 99999-0001 · Professor(a)" in r
     r, _ = perguntar(s, "liderança do distrito", {"acao": "oficiais"})
     assert r.startswith("*Líderes e oficiais — distrito* (2 pessoas)")
-    keila = r.split("*Keila Fernandes Dos Anjos*")[1]
-    assert keila.count("   • ") == 2  # os dois cargos embaixo de um nome só
-    assert "   • Professor(a) – Escola Sabatina (Sertaneja)" in keila  # cargo em outra igreja
+    assert r.count("Keila Fernandes Dos Anjos") == 1  # os dois cargos na mesma linha, um nome só
+    assert "• *Keila Fernandes Dos Anjos* (Uraí) · (43) 99999-0001 · Professor(a), Diretor(a)" in r
 
 
 def test_muitos_cargos_viram_lideres_e_oficiais_no_titulo(s):

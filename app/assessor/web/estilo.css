@@ -166,3 +166,5 @@ tr.clicavel:hover td { background: rgba(200, 162, 74, .08); }
 .grupo-alerta li, .lista-simples li { margin: 4px 0; overflow-wrap: anywhere; }
 table.quebra td { white-space: normal; }
 table.quebra td:first-child { min-width: 220px; }
+.controles label.marcar { min-width: 0; display: flex; gap: 6px; align-items: center; font-weight: 500; }
+details.cartao > summary { cursor: pointer; list-style: revert; }

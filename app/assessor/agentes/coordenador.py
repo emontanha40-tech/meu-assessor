@@ -8,7 +8,7 @@ from calendar import monthrange
 
 from assessor import alertas, alertas_whatsapp, automacoes, automacoes_whatsapp, confirmacoes
 from assessor.agenda import pausas
-from assessor.agentes import acompanhamento, agenda, comandos, institucional, membros, registro, resumo
+from assessor.agentes import acompanhamento, agenda, comandos, institucional, itinerario, membros, registro, resumo
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
 from assessor.comum import normalizar
 from assessor.config import get_settings
@@ -219,7 +219,7 @@ def _atalho(nome: str, ctx: Contexto) -> Resultado:
     if nome == "calendario_eventos":
         return institucional.listar(ctx, "anp")
     if nome == "meu_itinerario":
-        return institucional.listar(ctx, "itinerario")
+        return itinerario.responder("itinerário", ctx)
     if nome in ("estudos", "visitas_mes", "relatorio_mes"):
         hoje = ctx.agora.date()
         ini, fim = hoje.replace(day=1), hoje.replace(day=monthrange(hoje.year, hoje.month)[1])
@@ -320,6 +320,9 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         if (r := _comando_automacao(comandos._sem_acento(t), ctx)) is not None:
             return r
         if (r := _comando_alertas(texto, ctx)) is not None:
+            return r
+        # itinerário ("meu itinerário de novembro", "roteiro da semana que vem"): só o período pedido, sem IA
+        if (r := itinerario.responder(texto, ctx)) is not None:
             return r
         # relatório em PDF ("relatório do distrito em PDF", "relatório de Uraí em PDF"): direto, sem IA
         if (relatorio := pedido_relatorio.responder(texto, ctx)) is not None:
