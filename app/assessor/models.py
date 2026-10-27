@@ -134,6 +134,25 @@ class FidelidadeMembro(Base):
     lote_id: Mapped[int | None] = mapped_column(ForeignKey("lote_importacao.id"))
 
 
+class ContribuicaoMensal(Base):
+    """Valor devolvido por um membro num mês, por tipo (dízimo ou oferta) — o dado mais sensível do sistema.
+
+    Pedido do pastor (28/10/2026): ver mês e valor quando ele pedir UMA pessoa. O valor fica CIFRADO (Fernet, com a
+    SECRET_KEY) e só é aberto na resposta individual 🔒: nunca em listas, rankings, relatórios, PDFs, alertas, logs
+    ou para a IA externa; cada consulta fica na auditoria.
+    """
+
+    __tablename__ = "contribuicao_mensal"
+    __table_args__ = (UniqueConstraint("membro_id", "periodo", "tipo", name="uq_contribuicao_mensal"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    membro_id: Mapped[int] = mapped_column(ForeignKey("membro.id"), index=True)
+    periodo: Mapped[str] = mapped_column(String(7))  # AAAA-MM
+    tipo: Mapped[str] = mapped_column(String(10))  # dizimo | oferta
+    valor_cifrado: Mapped[str] = mapped_column(Text)
+    lote_id: Mapped[int | None] = mapped_column(ForeignKey("lote_importacao.id"))
+
+
 class PresencaES(Base):
     """Participação de uma pessoa na Escola Sabatina num mês (relatório de Presença do Minha ES).
 

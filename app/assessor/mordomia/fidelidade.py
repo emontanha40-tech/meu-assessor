@@ -155,11 +155,18 @@ def dados_pessoa(s: Session, nome: str, tipo: str | None = None) -> dict:
     m = achados[0]
     d["pessoa"] = {"nome": m.nome, "igreja": igrejas.get(m.igreja_id, "") if m.igreja_id else "",
                    "classe": _classe(m)}
+    from assessor.mordomia import contribuicoes
     for t in ([tipo] if tipo else list(TIPOS)):
         p = ultimo_periodo(s, t)
         reg = s.scalar(select(FidelidadeMembro).filter_by(membro_id=m.id, periodo=p, tipo=t)) if p else None
-        if reg is not None:
-            d["registros"].append({"tipo": t, "periodo": p, "meses": reg.meses, "categoria": categoria(reg.meses)})
+        mensal = contribuicoes.mensal(s, m.id, t)  # 🔒 mês e valor (pedido do pastor, 28/10/2026)
+        if reg is not None or mensal:
+            meses = reg.meses if reg is not None else sum(1 for x in mensal if x["valor"])
+            d["registros"].append({"tipo": t, "periodo": p if reg is not None else None, "meses": meses,
+                                   "categoria": categoria(meses),
+                                   "mensal": [{"periodo": x["periodo"],
+                                               "valor": None if x["valor"] is None else str(x["valor"])}
+                                              for x in mensal]})
     return d
 
 

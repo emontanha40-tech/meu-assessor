@@ -91,7 +91,9 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - PDF da agenda da ANP no grupo · `agenda anp` · `revisar anp` · `validar 12` / `ignorar 13`
 - igrejas e distrito: "como está Sertaneja?", "visão geral do distrito", "anciãos de Uraí"
 - indicadores do Power BI: "quantos dizimistas em Uraí?", "comunhão do distrito", "como ficou o boletim"
-- fidelidade (🔒): "fidelidade de Uraí", "dizimistas recorrentes, sazonais e pontuais", "a Maria dizima?"
+- fidelidade (🔒): "fidelidade de Uraí", "dizimistas recorrentes, sazonais e pontuais", "a Maria dizima?";
+  de uma pessoa, mês a mês com o valor quando o relatório mensal do ACMS foi importado
+  (`docker compose exec app python -m assessor.mordomia.contribuicoes /app/dados/acms/<arquivo> --tipo=dizimo`)
 - Escola Sabatina: "presença na ES por igreja", "o Pedro vem à ES?" (🔒), "quem devo reclassificar"
 - visitas e estudos: "visitei a família Silva hoje", "quem está sem visita em Sertaneja"
 - 🗳️ Comissão de nomeações: "nomeações", "nomeações de Sertaneja" (resumo; no app, quadro completo, fidelidade

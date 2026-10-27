@@ -188,7 +188,10 @@ def test_rotas_devolvem_os_mesmos_dados_do_assessor(cliente, segredo, fabrica):
 def test_api_e_so_leitura():
     escrita = [(r.path, m) for r in rotas.router.routes for m in r.methods if m not in ("GET", "HEAD")]
     # /secretario é POST só para a pergunta ir no corpo; não altera dados (só registra o custo da IA)
-    assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"), ("/api/v1/sair", "POST"),
+    # /secretario e /fidelidade/pessoa são POST só para o texto (pergunta, nome) ir no corpo, fora do endereço e dos
+    # registros do servidor; não alteram dados
+    assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
+                               ("/api/v1/fidelidade/pessoa", "POST"), ("/api/v1/sair", "POST"),
                                ("/api/v1/secretario", "POST")]
 
 
@@ -287,3 +290,14 @@ def test_nomeacoes_no_aplicativo(cliente, segredo, fabrica):
     assert cliente.get(f"/api/v1/nomeacoes/{sert.id}/fidelidade").status_code == 403  # 🔒 pede o código
     with fabrica() as s:
         assert "app.nomeacoes.fidelidade" in {l.acao for l in s.scalars(select(LogAuditoria))}
+
+
+def test_fidelidade_pessoa_pelo_corpo_do_pedido(cliente, segredo, fabrica):
+    entrar(cliente, segredo)
+    r = cliente.post("/api/v1/fidelidade/pessoa", json={"nome": "Ana Lima"})
+    assert r.status_code == 200 and r.json()["registros"][0]["meses"] == 10 and r.json()["registros"][0]["mensal"] == []
+    with fabrica() as s:
+        se = s.scalar(select(SessaoApp))
+        se.confirmado_em = datetime.now(FUSO) - timedelta(minutes=11)
+        s.commit()
+    assert cliente.post("/api/v1/fidelidade/pessoa", json={"nome": "Ana Lima"}).status_code == 403  # 🔒 código

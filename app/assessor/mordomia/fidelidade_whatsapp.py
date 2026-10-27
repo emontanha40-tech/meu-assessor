@@ -1,5 +1,5 @@
 """Texto do WhatsApp para a fidelidade (só formatação: recebe o que `fidelidade.dados_*` devolve)."""
-from assessor.comum import MARCA_RESTRITA, MESES
+from assessor.comum import MARCA_RESTRITA, MESES, mes_curto
 
 TIPOS = {"dizimo": "dízimo", "oferta": "oferta"}
 NO_NA = {"dizimo": "no dízimo", "oferta": "na oferta"}
@@ -49,7 +49,14 @@ def por_igreja(d: dict) -> str:
     return "\n".join(linhas)
 
 
+def _reais(v: str) -> str:
+    inteiro, _, cent = f"{float(v):,.2f}".partition(".")
+    return f"R$ {inteiro.replace(',', '.')},{cent}"
+
+
 def pessoa(d: dict) -> str:
+    """🔒 Uma pessoa: regularidade e, se o relatório mensal foi importado, mês a mês com o valor.
+    Curto e com espaço (regra do pastor): um bloco por tipo, um mês por linha."""
     if not d["achados"]:
         return f"Não achei ninguém com \"{d['pedido']}\" no cadastro."
     if d["achados"] > 1:
@@ -57,10 +64,18 @@ def pessoa(d: dict) -> str:
         mais = f"\n… e mais {d['achados'] - 10}. Me diga o sobrenome." if d["achados"] > 10 else ""
         return f"Achei {d['achados']} pessoas com \"{d['pedido']}\". De qual você quer a fidelidade?\n{opcoes}{mais}"
     p = d["pessoa"]
-    linhas = [f"{MARCA_RESTRITA} *{p['nome']}* — {p['igreja']} · {p['classe']}"]
-    linhas += [f"• {TIPOS[r['tipo']].capitalize()}: *{r['meses']} de 12 meses* ({janela(r['periodo'])}) — "
-               f"{faixa(r['meses'], r['categoria'], r['tipo'])}" for r in d["registros"]]
+    blocos = [f"{MARCA_RESTRITA} *{p['nome']}* — {p['igreja']} · {p['classe']}"]
+    icone = {"dizimo": "💰", "oferta": "🙏"}
+    for r in d["registros"]:
+        titulo = (f"{icone.get(r['tipo'], '•')} *{TIPOS[r['tipo']].capitalize()}* — {r['meses']} de 12 meses · "
+                  f"{CATEGORIA.get(r['categoria'], 'sem registro')}")
+        if r.get("mensal"):
+            meses = "\n".join(f"• {mes_curto(m['periodo'])} — {_reais(m['valor']) if m['valor'] else 'sem lançamento'}"
+                              for m in r["mensal"])
+            blocos.append(f"{titulo}\n{meses}")
+        else:
+            blocos.append(f"{titulo} ({janela(r['periodo'])})\n_Valores mês a mês: ainda não importados do ACMS._")
     if not d["registros"]:
-        linhas.append("• Sem dado de fidelidade importado para esta pessoa.")
-    linhas.append("_Fonte: ACMS, Fidelidade da Igreja. Só regularidade, sem valores._")
-    return "\n".join(linhas)
+        blocos.append("Sem dado de fidelidade importado para esta pessoa.")
+    blocos.append("_🔒 Só para o pastor. Fonte: ACMS._")
+    return "\n\n".join(blocos)

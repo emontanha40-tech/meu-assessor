@@ -268,7 +268,8 @@ Plano de implementação (para aprovar à parte):
 por rede privada; login com senha + código de 6 dígitos; n8n continua ligado.
 
 **A decidir:**
-1. **Mordomia com valores em dinheiro?** Recomendação: totais por igreja e distrito sim; valor individual só se for
+1. **Mordomia com valores em dinheiro?** — **Decidido (28/10/2026):** mês e valor de uma pessoa quando o pastor
+   pedir, cifrado e com as travas de `docs/PRINCIPIOS.md`; totais por igreja continuam sem valores. Recomendação: totais por igreja e distrito sim; valor individual só se for
    realmente necessário, cifrado, nunca para a IA externa, nunca no WhatsApp, acesso só do pastor e auditado.
    Nunca usar valor para avaliar espiritualidade ou cargo; ausência de registro não é ausência de contribuição.
 2. **Nome e marca "Pastor One":** confirmar o nome e a cor de destaque (etapa D).

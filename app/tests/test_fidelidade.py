@@ -73,7 +73,7 @@ def test_categorias_do_power_bi():
 def test_individual_so_do_nome_pedido(s):
     r = fidelidade.pessoa(s, "Bruno")
     assert r.startswith("🔒 *Bruno Lima* — Sertaneja · Não frequente")
-    assert "Dízimo: *5 de 12 meses* (out/25 a set/26) — sazonal (4 a 7 meses)" in r
+    assert "💰 *Dízimo* — 5 de 12 meses · sazonal (4 a 7 meses) (out/25 a set/26)" in r
     assert "Ana" not in r and "Carla" not in r
     ambiguo = fidelidade.pessoa(s, "Lima")
     assert "Achei 2 pessoas" in ambiguo and "meses" not in ambiguo  # não mostra o dado de ninguém

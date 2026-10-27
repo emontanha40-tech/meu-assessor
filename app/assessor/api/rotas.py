@@ -202,6 +202,21 @@ def fidelidade_pessoa(nome: str, tipo: str | None = None, _=Depends(restrito("ap
     return fidelidade.dados_pessoa(s, nome, tipo if tipo in fidelidade.TIPOS else None)
 
 
+class ConsultaPessoa(BaseModel):
+    nome: str
+    tipo: str | None = None
+
+
+@router.post("/fidelidade/pessoa")
+def fidelidade_pessoa_consulta(c: ConsultaPessoa, _=Depends(restrito("app.fidelidade.pessoa")),
+                               s: Session = Depends(banco)) -> dict:
+    """A mesma consulta 🔒 (inclui mês e valor, se importados), com o nome no corpo do pedido: nome de membro
+    não aparece no endereço nem nos registros do servidor. Não altera dados."""
+    if len(c.nome.strip()) < 2:
+        raise HTTPException(422, "escreva o nome")
+    return fidelidade.dados_pessoa(s, c.nome.strip()[:120], c.tipo if c.tipo in fidelidade.TIPOS else None)
+
+
 @router.get("/escola-sabatina")
 def escola_sabatina_resumo(igreja_id: int | None = None, _=Depends(sessao_valida),
                            s: Session = Depends(banco)) -> dict:

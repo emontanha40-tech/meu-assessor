@@ -47,7 +47,12 @@ IA ou pessoa que trabalhe neles. Quando uma regra daqui conflitar com outra cois
 - Logins em ACMS, Power BI, 7Mount, Minha ES, Outlook e afins: **sempre o pastor**. Nunca criar robô que entre
   com a senha dele; nunca digitar nem ver senhas ou chaves (ele mesmo as coloca no `.env`).
 - Dado 🔒 (fidelidade de uma pessoa, Escola Sabatina de uma pessoa, detalhe de visita, finanças pessoais): vai
-  **direto ao pastor**, auditado, fora do histórico da IA. A fidelidade guarda só os meses, nunca valores.
+  **direto ao pastor**, auditado, fora do histórico da IA.
+- **Valores de dízimo e oferta** (decisão do pastor, 28/10/2026): quando ele pede **uma pessoa**, vê **mês a mês com o
+  valor** (sem média), dízimo e oferta, com a categoria. Travas: valor **cifrado** no banco; só na resposta
+  individual (WhatsApp 🔒 e app com código de 6 dígitos); **nunca** em listas, rankings, relatórios, PDFs, alertas,
+  quadro de nomeações, logs, Git ou para a IA externa; cada consulta auditada. O relatório mensal vem do ACMS
+  exportado pelo pastor (`python -m assessor.mordomia.contribuicoes <arquivo> --tipo=dizimo|oferta`).
 - Nada de nomes reais de membros nem valores em dinheiro no Git; `app/dados/` (importações, cópias, anotações de
   uso) fica fora do Git; portas só em 127.0.0.1.
 - **Nenhum envio a terceiros sem o comando do pastor** (felicitações, mensagens). Agir (marcar, registrar)

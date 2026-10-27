@@ -412,8 +412,39 @@ async function telaFidelidade() {
     ${classes.length ? `<div class="cartao"><h2>Por classificação do ACMS</h2>${empilhadas(classes)}${LEGENDA_FIDELIDADE}</div>` : ""}
     ${fonte(`ACMS, Fidelidade da Igreja (12 meses até ${mesCurto(d.periodo)})`)}
     <p class="vazio">Só regularidade (meses com lançamento), nunca valores. Ausência de registro não significa ausência de contribuição.</p>`
-    : `<p class="vazio cartao">Sem dados de fidelidade importados.</p>`}`;
+    : `<p class="vazio cartao">Sem dados de fidelidade importados.</p>`}
+    <form id="form-fid-pessoa" class="cartao"><h2>🔒 Consultar uma pessoa</h2>
+      <p class="vazio">Mês a mês, com o valor (quando o relatório mensal do ACMS foi importado). Só uma pessoa por vez; cada consulta fica registrada.</p>
+      <div class="controles"><label>Nome<input id="fid-nome" autocomplete="off" required></label>
+        <button class="botao" type="submit">Consultar</button></div>
+      <div id="fid-resultado"></div></form>`;
   $("#sel-tipo").addEventListener("change", (e) => { sessionStorage.setItem("tipo_fidelidade", e.target.value); mostrar(); });
+  $("#form-fid-pessoa").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const nome = $("#fid-nome").value.trim();
+    if (nome.length < 2) return;
+    try {
+      const p = await api("/fidelidade/pessoa", { method: "POST", body: JSON.stringify({ nome }) });
+      $("#fid-resultado").innerHTML = resultadoFidelidadePessoa(p);
+    } catch (e) {
+      if (e instanceof PrecisaEntrar) return mostrarLogin();
+      $("#fid-resultado").innerHTML = `<p class="alerta">${esc(e.message)}</p>`;
+    }
+  });
+}
+
+// 🔒 uma pessoa: regularidade e, se houver, mês a mês com o valor (nada guardado no navegador)
+function resultadoFidelidadePessoa(p) {
+  if (!p.achados) return `<p class="vazio">Não achei ninguém com esse nome.</p>`;
+  if (!p.pessoa) return `<p>Achei ${p.achados} pessoas. Escreva o nome completo:</p><ul class="lista-simples">${p.opcoes.map((o) => `<li>${esc(o.nome)} <span class="vazio">(${esc(o.igreja)})</span></li>`).join("")}</ul>`;
+  const real = (v) => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  const blocos = p.registros.map((r) => `<h3>${r.tipo === "dizimo" ? "💰 Dízimo" : "🙏 Oferta"} — ${esc(r.meses)} de 12 meses · ${esc(r.categoria)}</h3>
+    ${r.mensal?.length ? `<div class="tabela-rolagem"><table><thead><tr><th>Mês</th><th class="n">Valor</th></tr></thead><tbody>
+      ${r.mensal.map((m) => `<tr><td>${esc(mesCurto(m.periodo))}</td><td class="n">${m.valor ? esc(real(m.valor)) : `<span class="vazio">sem lançamento</span>`}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="vazio">Valores mês a mês ainda não importados do ACMS.</p>`}`).join("");
+  return `<h3>${esc(p.pessoa.nome)} <span class="vazio">— ${esc(p.pessoa.igreja)} · ${esc(p.pessoa.classe)}</span></h3>
+    ${blocos || `<p class="vazio">Sem dado de fidelidade importado para esta pessoa.</p>`}
+    <p class="vazio">🔒 Só para o pastor. Fonte: ACMS.</p>`;
 }
 
 // Guardadas para a próxima fase (fora do menu, mas o endereço funciona): indicadores e Escola Sabatina

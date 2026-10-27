@@ -70,7 +70,8 @@ def test_fidelidade_pessoa_so_quem_foi_pedido(s):
     um = fidelidade.dados_pessoa(s, "Ana Souza")
     assert sem_formatacao(um)
     assert um["pessoa"] == {"nome": "Ana Souza", "igreja": "Sertaneja", "classe": "Não frequente"}
-    assert um["registros"] == [{"tipo": "dizimo", "periodo": "2026-09", "meses": 5, "categoria": "sazonais"}]
+    assert um["registros"] == [{"tipo": "dizimo", "periodo": "2026-09", "meses": 5, "categoria": "sazonais",
+                                "mensal": []}]  # mês a mês só quando o relatório mensal foi importado
 
 
 def test_escola_sabatina(s):
