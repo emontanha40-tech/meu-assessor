@@ -96,6 +96,24 @@ Agenda, rotina, aniversários do dia e comandos rápidos ficam como estão.
 4. **Totais por igreja de fidelidade** (sem nomes, sem valores) podem ir à IA para ela cruzar? Recomendação:
    sim. Dados de uma pessoa: nunca.
 
+**Respostas do pastor (27/10/2026):**
+1. IA: **OpenAI, modelo mais forte** (a chave já existe); o código fica pronto para trocar de provedor.
+2. Limite de gasto: sem resposta ainda (sugestão US$ 20/mês com aviso a 80%).
+3. Pesquisa na internet: **sim**, com a fonte citada; dados do pastor nunca vão para a pesquisa.
+4. Fidelidade: o pastor quer acesso total e rápido, com nome. Em conferência: o banco guarda só os **meses**
+   com lançamento (nunca valores); a consulta de uma pessoa pode chegar ao pastor na hora sem passar pela IA
+   externa. A forma final depende da confirmação dele.
+
+**Atualização (27/10/2026) — decisões finais da H2:**
+- IA: **Claude Opus 5.5** pela API da Anthropic (o pastor cria a conta e a chave; a API é cobrada por uso, à parte
+  das assinaturas). Áudio continua no Whisper e PDFs no gpt-4o (OpenAI).
+- Teto: **US$ 25/mês** (aviso a 80%); acima dele o cérebro pausa e volta o caminho antigo.
+- Fidelidade: acesso direto — dado 🔒 vai ao pastor sem passar pela IA.
+- Nível de IA: um só (Opus 5.5, esforço médio, pensamento adaptativo) por **3 semanas** de uso real. Cada resposta
+  anota ferramentas, rodadas, tokens e custo em `app/dados/uso_cerebro.jsonl` (fora do Git, sem o texto).
+- **Por volta de 17/11/2026:** relatório do uso real e o **modo adaptativo profundo** (grátis / leve / médio /
+  forte escolhido sozinho, perguntas repetidas viram comandos grátis), e a base para precificar o Pastor One.
+
 ## 7. Próxima ação recomendada
 
 Começar pela **H1 (WhatsApp curto)**: não depende de nenhuma decisão acima, não aumenta custo e já resolve o

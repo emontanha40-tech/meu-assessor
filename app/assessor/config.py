@@ -28,6 +28,12 @@ class Settings(BaseSettings):
     openai_model: str = "gpt-4o-mini"
     # Leitura de documentos oficiais (texto + imagem da página): modelo mais preciso
     openai_model_documentos: str = "gpt-4o"
+    # Cérebro novo (etapa H2): Claude com ferramentas. Sem chave, o assessor segue com a OpenAI como antes.
+    anthropic_api_key: str = ""
+    claude_modelo: str = "claude-opus-5-5"
+    claude_esforco: str = "medium"  # low | medium | high (mais alto = pensa mais e custa mais)
+    teto_ia_usd_mes: float = 25.0  # acima disso no mês, o cérebro novo pausa e volta o caminho de antes
+    ia_pesquisa_web: bool = True  # decisão do pastor (27/10/2026): pode pesquisar na internet
     # Cotação do dólar escolhida pelo pastor para mostrar o custo da IA em reais (0 = só em dólar)
     dolar_brl: float = 0.0
 
@@ -38,6 +44,13 @@ class Settings(BaseSettings):
 
     # Nome do pastor atendido (ex.: Eduardo); vazio = só "pastor"
     pastor_nome: str = ""
+    # Identidade do distrito (regra do pastor, 27/10/2026): nada preso ao distrito atual no código. Mudou de
+    # distrito, ou outro pastor vai usar? Muda aqui (no .env) e reimporta os dados (ACMS, Power BI, Minha ES).
+    distrito_nome: str = "Cornélio Procópio"
+    associacao_nome: str = "Associação Norte Paranaense"
+    associacao_sigla: str = "ANP"
+    cidade: str = "Cornélio Procópio"
+    estado: str = "Paraná"
 
     # Criptografia de tokens/dados sensíveis (Fernet, base64 de 32 bytes)
     secret_key: str = ""

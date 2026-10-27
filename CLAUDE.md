@@ -27,3 +27,17 @@ fidelidade, Escola Sabatina, visitas, estudos, metas…) deve:
   igreja** além do total;
 - entrar na ficha da igreja (`painel.ficha_igreja`) e numa coluna da visão do distrito (`painel.visao_distrito`);
 - quando a fonte só tiver parte das igrejas, dizer de onde veio cada número e quais igrejas faltam.
+
+## Princípios permanentes (pedido do pastor, 27/10/2026)
+
+Leia `docs/PRINCIPIOS.md` antes de mudar comportamento. Em resumo:
+- **Cérebro e corpo**: Meu Assessor é o cérebro (IA, automações, dados, WhatsApp); Pastor One é o corpo, que mostra
+  tudo o que está no cérebro pela API `/api/v1` (sem segundo banco, sem segundo cérebro).
+- **WhatsApp curto, detalhes no app**: até ~15 linhas; lista grande vira resumo + "📱 detalhes no app".
+- **Independente do distrito**: nada preso ao distrito atual no código. Identidade em `DISTRITO_NOME`,
+  `ASSOCIACAO_NOME`, `ASSOCIACAO_SIGLA`, `CIDADE`, `ESTADO`; igrejas, apelidos e dados vêm do banco. Toda regra nova
+  precisa funcionar com qualquer lista de igrejas. No produto, cada pastor enxerga só o próprio distrito.
+- **Aprender sempre, dentro das regras**: o que o pastor ensina fica no banco e o cérebro lê sempre; cada correção
+  vira regra **e** teste; o uso real (`app/dados/uso_cerebro.jsonl`) orienta os ajustes; melhorias são sugeridas
+  ("💡"), nunca aplicadas sozinhas. As regras do pastor estão acima de tudo.
+

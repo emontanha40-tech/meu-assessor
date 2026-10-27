@@ -17,7 +17,13 @@ from assessor.models import UsoIA
 log = logging.getLogger("assessor")
 
 # US$ por 1 milhão de tokens: (entrada, saída)
-PRECO_TOKENS = {"gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")), "gpt-4o": (Decimal("2.50"), Decimal("10.00"))}
+PRECO_TOKENS = {"gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")), "gpt-4o": (Decimal("2.50"), Decimal("10.00")),
+                "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
+                "claude-sonnet-5-5": (Decimal("2.00"), Decimal("10.00")),
+                "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50"))}
+# Claude: leitura do cache por 1 milhão de tokens (escrita no cache = 1,25 × a entrada) e cada pesquisa na web
+PRECO_CACHE_LEITURA = {"claude-opus-5-5": Decimal("0.20"), "claude-sonnet-5-5": Decimal("0.20")}
+PRECO_PESQUISA_WEB = Decimal("0.01")  # referência: US$ 10 por mil pesquisas
 PRECO_AUDIO_MINUTO = {"whisper-1": Decimal("0.006")}  # US$ por minuto de áudio
 MILHAO = Decimal(1_000_000)
 
@@ -33,14 +39,33 @@ def calcular(modelo: str, tokens_entrada: int = 0, tokens_saida: int = 0, segund
     return None
 
 
+def calcular_claude(modelo: str, entrada: int, saida: int, cache_leitura: int = 0, cache_escrita: int = 0,
+                    pesquisas: int = 0) -> Decimal | None:
+    """Custo de uma resposta do Claude, com o desconto do cache e as pesquisas na web."""
+    if modelo not in PRECO_TOKENS:
+        return None
+    p_in, p_out = PRECO_TOKENS[modelo]
+    p_cache = PRECO_CACHE_LEITURA.get(modelo, p_in / 10)
+    return ((p_in * entrada + p_in * Decimal("1.25") * cache_escrita + p_cache * cache_leitura + p_out * saida)
+            / MILHAO + PRECO_PESQUISA_WEB * pesquisas)
+
+
+def gasto_do_mes(s: Session, agora: datetime | None = None) -> float:
+    """Quanto a IA gastou neste mês (todas as IAs), em dólar."""
+    agora = agora or datetime.now(FUSO)
+    ini = agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    return float(s.scalar(select(func.coalesce(func.sum(UsoIA.custo_usd), 0)).where(UsoIA.quando >= ini)) or 0)
+
+
 def registrar(sessao_factory, modelo: str, operacao: str, tokens_entrada: int = 0, tokens_saida: int = 0,
-              segundos_audio: float = 0, quando: datetime | None = None) -> None:
+              segundos_audio: float = 0, quando: datetime | None = None, custo_usd: Decimal | None = None) -> None:
     """Grava uma chamada. Nunca derruba a resposta ao pastor: um erro aqui só vai para o log."""
     try:
         with sessao_factory() as s:
             s.add(UsoIA(quando=quando or datetime.now(FUSO), modelo=modelo[:40], operacao=operacao,
                         tokens_entrada=tokens_entrada, tokens_saida=tokens_saida, segundos_audio=segundos_audio,
-                        custo_usd=calcular(modelo, tokens_entrada, tokens_saida, segundos_audio)))
+                        custo_usd=custo_usd if custo_usd is not None else
+                        calcular(modelo, tokens_entrada, tokens_saida, segundos_audio)))
             s.commit()
     except Exception:  # noqa: BLE001
         log.exception("não consegui registrar o uso da IA")

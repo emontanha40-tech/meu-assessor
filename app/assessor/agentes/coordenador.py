@@ -12,7 +12,7 @@ from assessor.agentes import acompanhamento, agenda, comandos, institucional, it
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
 from assessor.comum import normalizar
 from assessor.config import get_settings
-from assessor.ia import custos, custos_whatsapp
+from assessor.ia import cerebro, custos, custos_whatsapp
 from assessor.ia.provedor import ProvedorIA
 from assessor.indicadores import leituras
 from assessor.pastoral import aniversarios, liderancas
@@ -40,7 +40,7 @@ AGENTES: dict[str, tuple[str, str | None]] = {
 }
 
 SISTEMA = """Você é o Coordenador Geral do "Meu Assessor", assistente pessoal, profissional e pastoral
-do {pastor}, pastor adventista do distrito da Associação Norte Paranaense (ANP). Fuso: America/Sao_Paulo.
+do {pastor}, pastor adventista do distrito de {distrito} ({associacao}). Fuso: America/Sao_Paulo.
 
 Classifique a mensagem do usuário em UMA intenção:
 registro (o usuário CONTA algo para anotar: um gasto, um dinheiro que recebeu, uma ideia ou uma tarefa —
@@ -335,11 +335,23 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
         if (pend := confirmacoes.pendente(ctx.s, ctx.agora)) is not None:
             return _resolver_confirmacao(pend, resposta, ctx)
 
+    # cérebro novo (Claude com ferramentas, etapa H2): entende qualquer pedido e cruza os dados; sem chave, sem
+    # saldo no teto do mês ou com falha na API, devolve None e segue o caminho de antes
+    if ctx.s is not None and (r := cerebro.responder(texto, ctx, legado=lambda t: _legado(t, ia, ctx))) is not None:
+        return r
+    return _legado(texto, ia, ctx)
+
+
+def _legado(texto: str, ia: ProvedorIA | None, ctx: Contexto) -> Resultado:
+    """O caminho de antes: a IA (OpenAI) classifica a intenção e cada agente responde. As ações (marcar,
+    registrar, ensinar) passam por aqui também quando o cérebro novo as encaminha."""
     if ia is None:
         return Resultado("sem_ia", "Recebi! Mas ainda não consigo pensar na resposta: "
                                    "falta colocar a OPENAI_API_KEY no arquivo .env.")
 
-    sistema = (SISTEMA.replace("{pastor}", tratamento()) + "\n" + comandos.INSTRUCOES_PROMPT + "\n\n"
+    cfg = get_settings()
+    sistema = (SISTEMA.replace("{pastor}", tratamento()).replace("{distrito}", cfg.distrito_nome)
+               .replace("{associacao}", f"{cfg.associacao_nome}, {cfg.associacao_sigla}") + "\n" + comandos.INSTRUCOES_PROMPT + "\n\n"
                + comandos.estado_atual(ctx))
     r = ia.json_chat(sistema, com_historico(ctx, texto))
     intencao = str(r.get("intencao", "conversa")).lower().strip()

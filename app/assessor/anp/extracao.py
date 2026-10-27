@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, time
 
 from assessor.comum import normalizar
+from assessor.config import get_settings
 from assessor.ia.provedor import ProvedorIA
 
 MAX_PAGINAS = 40
@@ -66,7 +67,8 @@ def detectar_ano(textos: list[str], nome_arquivo: str = "") -> int | None:
 normalizar_titulo = normalizar  # nome antigo, usado pela agenda da ANP
 
 
-PROMPT = """Você extrai eventos de UMA página da agenda oficial da Associação Norte Paranaense (ANP)
+_ASSOC = f"{get_settings().associacao_nome} ({get_settings().associacao_sigla})"  # do .env: outro distrito, outra
+PROMPT = "Você extrai eventos de UMA página da agenda oficial da " + _ASSOC + """
 da Igreja Adventista do Sétimo Dia. Você recebe o texto extraído da página e a imagem dela.
 Ano de referência do documento: {ano}.
 
@@ -137,7 +139,7 @@ def interpretar_resposta(r: dict, pagina: int) -> list[EventoLido]:
 
 
 PROMPT_ITINERARIO = PROMPT.replace(
-    "Você extrai eventos de UMA página da agenda oficial da Associação Norte Paranaense (ANP)\n"
+    f"Você extrai eventos de UMA página da agenda oficial da {_ASSOC}\n"
     "da Igreja Adventista do Sétimo Dia.",
     "Você extrai compromissos de UMA página do ITINERÁRIO pessoal de um pastor adventista (viagens, pregações,\n"
     "semanas de oração, batismos, reuniões, programações em igrejas, com local quando houver).",

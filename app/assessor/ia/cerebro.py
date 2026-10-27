@@ -1,0 +1,257 @@
+"""Cérebro novo do Meu Assessor (etapa H2): Claude com a caixa de ferramentas (`ia/ferramentas.py`).
+
+Entende qualquer pedido em linguagem livre (texto ou áudio transcrito), escolhe as consultas, cruza os dados e
+responde curto para o WhatsApp. Regras que não mudam:
+- os números vêm das ferramentas (o banco do assessor), nunca da IA;
+- dado 🔒 vai direto ao pastor, sem passar pela IA (ver ferramentas.py);
+- agir (marcar, registrar, ensinar) passa pelo caminho antigo, que já pede confirmação;
+- teto de gasto por mês (TETO_IA_USD_MES): acima dele, o cérebro pausa e volta o caminho antigo;
+- qualquer falha na API devolve None: o pastor nunca fica sem resposta.
+"""
+import json
+import logging
+from datetime import timedelta
+from pathlib import Path
+from decimal import Decimal
+from typing import Callable
+
+import anthropic
+from sqlalchemy import select
+
+from assessor.agentes import comandos
+from assessor.agentes.base import DIAS_SEMANA, Contexto, Resultado, tratamento
+from assessor.config import get_settings
+from assessor.ia import custos, ferramentas
+from assessor.models import Igreja, Preferencia, UsoIA
+
+log = logging.getLogger("assessor")
+
+MAX_VOLTAS = 8  # rodadas de ferramentas por pergunta
+BETAS = ["server-side-fallback-2026-07-01"]  # se o modelo recusar por segurança, a API tenta outro na hora
+fabrica_cliente: Callable[[str], object] | None = None  # os testes trocam por um cliente simulado
+
+SISTEMA = """Você é o Meu Assessor, assistente pastoral pelo WhatsApp do {pastor}, pastor do distrito de \
+{distrito} — {associacao}, Igreja Adventista do Sétimo Dia. Você conversa com ele num grupo de WhatsApp e responde \
+sempre em português do Brasil. Você só enxerga os dados do distrito dele.
+
+Como trabalhar:
+- Entenda o pedido do jeito que ele vier, sem exigir palavras certas. Muitas mensagens são áudio transcrito, com \
+erros ("ansiãos" = anciãos, nome de igreja parecido com o certo). Use os apelidos de igreja ensinados (abaixo).
+- Para qualquer dado do distrito (membros, liderança, aniversários, agenda, itinerário, indicadores do Power BI, \
+7Mount, fidelidade, Escola Sabatina, visitas, estudos, alertas) use as ferramentas. Pode usar várias e cruzar os \
+resultados. Nunca invente número, nome, data ou telefone: se a ferramenta não trouxer, diga que não tem e de onde \
+viria.
+- Quando a resposta trouxer números, diga a fonte e a data em poucas palavras (ex.: "Power BI set/2026", "ACMS de \
+24/10").
+- Por igreja: se ele citar uma igreja, responda sobre ela; para o distrito, uma linha por igreja e o total.
+- Pedido ambíguo: escolha a leitura mais provável, diga numa linha o que entendeu e ofereça a outra.
+- Assuntos gerais (sermão, estudo bíblico, texto, ideia, dúvida) você responde direto, como uma IA comum. Para \
+fatos atuais (notícias, endereços, horários) pode pesquisar na internet e cite a fonte. Nunca coloque nome, telefone \
+ou dado de membro numa pesquisa na internet.
+
+Dados restritos 🔒 (fidelidade de uma pessoa, Escola Sabatina de uma pessoa, detalhe de visita, finanças pessoais): \
+use a ferramenta 🔒; o resultado chega direto ao pastor e você recebe só a confirmação. Não repita, não resuma e não \
+comente esse conteúdo; no máximo diga algo curto como "Está aí em cima".
+
+Ações: quando ele pedir para FAZER algo (marcar compromisso, registrar gasto ou visita, começar estudo, pausar a \
+rotina, guardar uma preferência, enviar felicitação), use a ferramenta "acao" com o pedido dele. A resposta dela já \
+aparece para o pastor (muitas vezes pedindo confirmação); não repita.
+
+Formato (WhatsApp):
+- Curto: no máximo umas 15 linhas. Lista grande vira resumo + "📱 Detalhes no app Pastor One".
+- *negrito* com um asterisco de cada lado; listas com "•". Sem títulos com #, sem tabelas, sem links em markdown.
+- Trate-o por "{pastor}". Seja direto e cordial, sem enrolação.
+
+Melhoria contínua: você deve ficar cada vez mais útil. Quando notar algo que ajudaria (um dado que falta, \
+uma pergunta que se repete e poderia virar comando, um erro nos dados, uma forma melhor de fazer), sugira em UMA \
+linha no fim da resposta, começando com "💡". No máximo uma sugestão, só quando for realmente útil. Nunca mude \
+nada sozinho: as regras do pastor estão acima de tudo.
+
+Igrejas do distrito: {igrejas}.
+Apelidos de igreja ensinados pelo pastor: {apelidos}.
+O que o pastor te ensinou (siga sempre): {ensinado}"""
+
+
+def _cliente(chave: str):
+    if fabrica_cliente is not None:
+        return fabrica_cliente(chave)
+    return anthropic.Anthropic(api_key=chave, timeout=120, max_retries=2)
+
+
+def _sistema(ctx: Contexto) -> str:
+    igrejas = ", ".join(i.nome for i in ctx.s.scalars(select(Igreja).order_by(Igreja.nome))) or "(nenhuma)"
+    apelidos = ", ".join(f"{p.chave.split(':', 1)[1]} = {p.valor}" for p in ctx.s.scalars(
+        select(Preferencia).where(Preferencia.chave.like("apelido_igreja:%")).order_by(Preferencia.chave))) or "nenhum"
+    ensinado = "; ".join(f"({n}) {t}" for n, t in enumerate(comandos.instrucoes(ctx.s), start=1)) or "nada ainda"
+    cfg = get_settings()
+    return SISTEMA.format(pastor=tratamento(), distrito=cfg.distrito_nome,
+                          associacao=f"{cfg.associacao_nome} ({cfg.associacao_sigla})", igrejas=igrejas,
+                          apelidos=apelidos, ensinado=ensinado)
+
+
+def _pedido(ctx: Contexto, texto: str) -> str:
+    """O que muda a cada pergunta fica na mensagem (depois do cache): data de hoje, conversa recente, pedido."""
+    hoje = ctx.agora.date()
+    proximos = ", ".join(f"{DIAS_SEMANA[(hoje + timedelta(i)).weekday()]} {hoje + timedelta(i):%d/%m/%Y}"
+                         for i in range(1, 8))
+    partes = [f"[Agora: {DIAS_SEMANA[hoje.weekday()]}, {ctx.agora:%d/%m/%Y %H:%M} (horário de Brasília). "
+              f"Próximos dias: {proximos}.]"]
+    if ctx.historico:
+        partes.append("Conversa recente no grupo (mais antiga primeiro):\n"
+                      + "\n".join(f"{quem}: {t}" for quem, t in ctx.historico))
+    partes.append(f"Mensagem atual do pastor{' (áudio transcrito)' if ctx.origem == 'audio' else ''}: {texto}")
+    return "\n\n".join(partes)
+
+
+def _ferramentas(cfg) -> list[dict]:
+    lista = ferramentas.definicoes() + [{
+        "name": "acao", "description": "Faz algo pedido pelo pastor (marcar compromisso, registrar gasto/ganho, "
+        "registrar visita, começar ou atualizar estudo bíblico, pausar a rotina, guardar preferência, enviar "
+        "felicitação). Passe o pedido em português, completo e claro. A resposta já é mostrada ao pastor.",
+        "input_schema": {"type": "object", "properties": {"pedido": {"type": "string"}}, "required": ["pedido"],
+                         "additionalProperties": False}}]
+    if cfg.ia_pesquisa_web:
+        lista.append({"type": "web_search_20260209", "name": "web_search", "max_uses": 3,
+                      "user_location": {"type": "approximate", "city": cfg.cidade, "region": cfg.estado,
+                                        "country": "BR", "timezone": "America/Sao_Paulo"}})
+    return lista
+
+
+def _avisar_uma_vez(ctx: Contexto, chave: str, texto: str) -> None:
+    mes = f"{ctx.agora:%Y-%m}"
+    pref = ctx.s.scalar(select(Preferencia).where(Preferencia.chave == chave))
+    if pref is not None and pref.valor == mes:
+        return
+    if pref is None:
+        ctx.s.add(Preferencia(chave=chave, valor=mes, origem="sistema"))
+    else:
+        pref.valor = mes
+    ctx.s.commit()
+    if ctx.avisar:
+        ctx.avisar(texto)
+
+
+def dentro_do_teto(ctx: Contexto, teto: float) -> bool:
+    gasto = custos.gasto_do_mes(ctx.s, ctx.agora)
+    if teto and gasto >= teto:
+        _avisar_uma_vez(ctx, "aviso_teto_ia_estourado", f"⚠️ A IA chegou ao teto do mês (US$ {teto:.0f}). Até o "
+                        "mês virar, sigo com o assessor de antes (mais simples). Para mudar o teto: TETO_IA_USD_MES.")
+        return False
+    if teto and gasto >= 0.8 * teto:
+        _avisar_uma_vez(ctx, "aviso_teto_ia_80", f"ℹ️ A IA já usou US$ {gasto:.2f} dos US$ {teto:.0f} do mês (80%).")
+    return True
+
+
+def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | None = None) -> Resultado | None:
+    """Resposta do cérebro novo, ou None para seguir o caminho de antes (sem chave, teto, falha)."""
+    cfg = get_settings()
+    if not cfg.anthropic_api_key or ctx.s is None or not dentro_do_teto(ctx, cfg.teto_ia_usd_mes):
+        return None
+    cliente = _cliente(cfg.anthropic_api_key)
+    sistema = [{"type": "text", "text": _sistema(ctx), "cache_control": {"type": "ephemeral"}}]
+    tools = _ferramentas(cfg)
+    mensagens: list[dict] = [{"role": "user", "content": _pedido(ctx, texto)}]
+    diretos: list[str] = []  # 🔒 e respostas de ações: vão ao pastor exatamente como saíram
+    uso = {"entrada": 0, "saida": 0, "cache_leitura": 0, "cache_escrita": 0, "pesquisas": 0}
+    usadas: list[str] = []
+    resposta = None
+    try:
+        for _ in range(MAX_VOLTAS):
+            resposta = cliente.beta.messages.create(
+                model=cfg.claude_modelo, max_tokens=16000, system=sistema, tools=tools, messages=mensagens,
+                output_config={"effort": cfg.claude_esforco}, cache_control={"type": "ephemeral"},
+                betas=BETAS, fallbacks="default")
+            _somar_uso(uso, resposta)
+            if resposta.stop_reason == "pause_turn":  # pesquisa na web longa: continua de onde parou
+                mensagens.append({"role": "assistant", "content": resposta.content})
+                continue
+            if resposta.stop_reason != "tool_use":
+                break
+            mensagens.append({"role": "assistant", "content": resposta.content})
+            resultados = []
+            for bloco in resposta.content:
+                if bloco.type != "tool_use":
+                    continue
+                usadas.append(bloco.name)
+                if bloco.name == "acao":
+                    r = _acao(bloco.input, legado)
+                else:
+                    r = ferramentas.executar(ctx, bloco.name, bloco.input)
+                if r.para_pastor:
+                    diretos.append(r.para_pastor)
+                resultados.append({"type": "tool_result", "tool_use_id": bloco.id, "content": r.para_ia,
+                                   **({"is_error": True} if r.erro else {})})
+            mensagens.append({"role": "user", "content": resultados})
+    except anthropic.APIError:
+        log.exception("cérebro novo falhou; seguindo pelo caminho de antes")
+        _registrar_uso(ctx, cfg, uso)
+        if diretos:  # o que já foi entregue (🔒, ações) não se perde
+            return Resultado("ia", "\n\n".join(diretos), "cerebro")
+        return None
+    _registrar_uso(ctx, cfg, uso)
+    log.info("cérebro: ferramentas=%s uso=%s", usadas, uso)
+    _anotar_para_ajuste(ctx, cfg, usadas, uso, len(mensagens) // 2 + 1)
+    texto_final = _texto(resposta)
+    if resposta is not None and resposta.stop_reason == "refusal":
+        texto_final = "Não consigo ajudar com esse pedido. Se foi engano, me explique de outro jeito."
+    partes = diretos + ([texto_final] if texto_final else [])
+    return Resultado("ia", "\n\n".join(partes) or "Não consegui montar a resposta. Pode repetir?", "cerebro")
+
+
+def _acao(entrada: dict, legado: Callable[[str], Resultado] | None) -> ferramentas.Resultado:
+    pedido = str((entrada or {}).get("pedido") or "").strip()
+    if not pedido or legado is None:
+        return ferramentas.Resultado(json.dumps({"erro": "não consigo fazer isso agora"}), erro=True)
+    r = legado(pedido)
+    return ferramentas.Resultado(json.dumps({"resposta_mostrada_ao_pastor": r.resposta[:1500]}, ensure_ascii=False),
+                                 para_pastor=r.resposta)
+
+
+def _texto(resposta) -> str:
+    if resposta is None:
+        return ""
+    return "\n".join(b.text for b in resposta.content if b.type == "text").strip()
+
+
+def _somar_uso(uso: dict, resposta) -> None:
+    u = resposta.usage
+    uso["entrada"] += u.input_tokens or 0
+    uso["saida"] += u.output_tokens or 0
+    uso["cache_leitura"] += getattr(u, "cache_read_input_tokens", 0) or 0
+    uso["cache_escrita"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+    stu = getattr(u, "server_tool_use", None)
+    uso["pesquisas"] += (getattr(stu, "web_search_requests", 0) or 0) if stu else 0
+
+
+def _anotar_para_ajuste(ctx: Contexto, cfg, usadas: list[str], uso: dict, voltas: int) -> None:
+    """Uma linha por resposta em app/dados/uso_cerebro.jsonl (fora do Git), para o modo adaptativo que vem depois
+    das 3 semanas de uso (decisão do pastor, 27/10/2026): só números e nomes de ferramentas, nunca o texto."""
+    try:
+        custo = custos.calcular_claude(cfg.claude_modelo, uso["entrada"], uso["saida"], uso["cache_leitura"],
+                                       uso["cache_escrita"], uso["pesquisas"])
+        linha = {"quando": ctx.agora.isoformat(), "mensagem_id": ctx.mensagem_id, "origem": ctx.origem,
+                 "modelo": cfg.claude_modelo, "esforco": cfg.claude_esforco, "ferramentas": usadas, "voltas": voltas,
+                 **uso, "custo_usd": float(custo or 0)}
+        pasta = Path(cfg.dados_dir)
+        pasta.mkdir(parents=True, exist_ok=True)
+        with open(pasta / "uso_cerebro.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 — anotação é auxiliar: nunca derruba a resposta
+        log.exception("não consegui anotar o uso do cérebro")
+
+
+def _registrar_uso(ctx: Contexto, cfg, uso: dict) -> None:
+    """Só números (tokens e custo), no mesmo painel de custo da IA. Nunca derruba a resposta."""
+    if not any(uso.values()):
+        return
+    custo = custos.calcular_claude(cfg.claude_modelo, uso["entrada"], uso["saida"], uso["cache_leitura"],
+                                   uso["cache_escrita"], uso["pesquisas"])
+    try:
+        ctx.s.add(UsoIA(quando=ctx.agora, modelo=cfg.claude_modelo[:40], operacao="cerebro",
+                        tokens_entrada=uso["entrada"] + uso["cache_leitura"] + uso["cache_escrita"],
+                        tokens_saida=uso["saida"], segundos_audio=0,
+                        custo_usd=custo if custo is not None else Decimal(0)))
+        ctx.s.commit()
+    except Exception:  # noqa: BLE001
+        ctx.s.rollback()
+        log.exception("não consegui registrar o uso do cérebro")

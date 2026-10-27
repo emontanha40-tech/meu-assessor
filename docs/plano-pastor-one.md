@@ -6,6 +6,9 @@ unificado e as imagens de arquitetura). **Só planejamento:** nada foi implement
 
 ---
 
+> **Princípios permanentes dos dois projetos** (cérebro e corpo, regras do pastor, independência de distrito,
+> vários pastores, aprendizado contínuo): ver `docs/PRINCIPIOS.md`.
+
 ## 1. A visão em uma frase
 
 O **Meu Assessor** é o **cérebro**: IA, automações, cruzamento de dados, segurança; e continua sendo o assistente
