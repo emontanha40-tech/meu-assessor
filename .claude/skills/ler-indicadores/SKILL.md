@@ -24,6 +24,18 @@ Abrir cada página e ver se já está logado. Se pedir login, avisar o pastor e 
 | Outlook (confirmar o e-mail "Subscription for Boletim…") | https://outlook.office.com/mail/ |
 | Minha ES (Escola Sabatina) | https://es.minhaes.org/relatorios_mensais (Diagnóstico mensal; login pelo authenticator.usb.org.br) |
 | ACMS — Fidelidade da Igreja | https://www.acmsnet.org/Report/SpiritualDiagnostic/SpiritualDiagnosticReports (dízimo, 4 vezes, "Quantidade por Igreja", distrito; sai em PDF numa janela) |
+| ACMS — Valores mês a mês (🔒) | https://www.acmsnet.org/report/entrysummary/annualreportofdonors (ver o roteiro abaixo) |
+
+### Valores mensais de dízimo e oferta (🔒, com o pastor logado)
+Relatório "Relatório Anual de Dizimistas e Ofertantes" (Entradas). Para CADA igreja (trocar no seletor do canto,
+"Alterar Entidade"), gerar dois arquivos com **Exportar para Excel** marcado e Período = mês atual:
+1. só **1-Dízimo** marcado → `app/dados/acms/contribuicoes/<igreja>-dizimo-AAAA-MM.xlsx`;
+2. todas as categorias **menos** 1-Dízimo, 60 e 61 (subvenções de dízimo) → `<igreja>-oferta-AAAA-MM.xlsx`.
+O download chega em Downloads como `.tmp` (é Excel: começa com "PK"); mover e renomear. Conferir a coluna
+"Nome da Igreja" de cada arquivo. Importar: `python -m assessor.mordomia.contribuicoes <arquivo> --tipo=dizimo|oferta
+--periodo=AAAA-MM` (M01…M12 = 12 meses até o Período). **Nunca imprimir valores**: conferir só contagens; para ver o
+formato de uma resposta, trocar todos os dígitos por "#". O "Tipo" do relatório é o tipo de PESSOA (1 = membro),
+não a categoria.
 
 No Outlook, a regra "Meu Assessor - destacar boletins Power BI" (criada em 24/10/2026) fixa no topo, sinaliza
 (Hoje) e marca como importância Alta todo e-mail com "Meu Assessor -" no corpo (as assinaturas do Power BI).
