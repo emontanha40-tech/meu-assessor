@@ -37,3 +37,7 @@ TETO_IA_USD_MES=25
 
 # Opcional: cotação do dólar para o "custo da IA" aparecer também em reais (ex.: 5.40). Vazio = só em dólar.
 DOLAR_BRL=
+
+# Senha da cópia segura semanal no Google Drive (scripts/copia-segura.ps1).
+# Escolha uma senha forte e anote no papel: sem ela, a cópia não abre.
+COPIA_SENHA=
