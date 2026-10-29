@@ -1,7 +1,7 @@
 """Envio dos eventos validados ao calendário 'ANP — Agenda Oficial'. Nunca apaga nada no Google."""
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor.agentes.base import FUSO
@@ -76,3 +76,31 @@ def ultima_fonte(s: Session, exceto_id: int | None = None, tipo: str = "anp") ->
     if exceto_id is not None:
         q = q.where(AgendaFonte.id != exceto_id)
     return s.scalar(q)
+
+
+def periodo_da_fonte(s: Session, fonte_id: int) -> tuple[date, date] | None:
+    """(primeiro dia, último dia) dos eventos de um PDF, sem os ignorados; None = PDF sem eventos."""
+    ini, fim = s.execute(select(func.min(EventoAnp.data_inicio),
+                                func.max(func.coalesce(EventoAnp.data_fim, EventoAnp.data_inicio)))
+                         .where(EventoAnp.fonte_id == fonte_id, EventoAnp.status != "ignorado")).one()
+    return (ini, fim) if ini is not None else None
+
+
+def eventos_vigentes(s: Session, tipo: str, ini: date, fim: date) -> list[EventoAnp]:
+    """Os eventos que tocam [ini, fim], juntando todos os PDFs desse tipo: em cada dia vale o PDF mais novo que cobre
+    aquele dia. Assim o itinerário de um trimestre não apaga o do trimestre anterior, a agenda de 2027 não apaga a
+    de 2026, e uma versão atualizada substitui a antiga só no período que ela cobre."""
+    fontes = s.scalars(select(AgendaFonte).where(AgendaFonte.status == "processada", AgendaFonte.tipo == tipo)
+                       .order_by(AgendaFonte.versao.desc()))
+    cobertos: list[tuple[date, date]] = []
+    saida: list[EventoAnp] = []
+    for fonte in fontes:
+        if (periodo := periodo_da_fonte(s, fonte.id)) is None:
+            continue
+        for e in s.scalars(select(EventoAnp).where(
+                EventoAnp.fonte_id == fonte.id, EventoAnp.status != "ignorado",
+                func.coalesce(EventoAnp.data_fim, EventoAnp.data_inicio) >= ini, EventoAnp.data_inicio <= fim)):
+            if not any(a <= e.data_inicio <= b for a, b in cobertos):
+                saida.append(e)
+        cobertos.append(periodo)
+    return sorted(saida, key=lambda e: (e.data_inicio, e.hora_inicio or time.min, e.id))

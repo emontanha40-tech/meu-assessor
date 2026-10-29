@@ -120,6 +120,10 @@ Quando outros pastores usarem, **cada um enxerga só o próprio distrito**:
 | Formatos curtos do WhatsApp | arquivos `*_whatsapp.py` |
 | **Comissão de nomeações** (quadro, vagos, acúmulos, Manual, PDF da Relação) | `app/assessor/pastoral/nomeacoes.py`; aba 🗳️ no app; "nomeações de Sertaneja" no WhatsApp |
 | **Meu Secretário** (especialista no Manual, WhatsApp e aba do app) | `app/assessor/conhecimento/secretario.py`; rota `POST /api/v1/secretario`; aba 📘 no app |
+| **Planejamento pastoral** (28/10/2026): itens próprios no menu, só consulta — 🗓️ Meu itinerário (com atendimento por igreja), 📆 Agenda da ANP por ano, 🧭 Departamentais | `app/assessor/planejamento/consulta.py`; rota `GET /api/v1/planejamento/{tipo}`; ferramenta da IA "planejamento". Vários PDFs juntos: em cada dia vale o mais novo que cobre aquele dia (`anp/sincronizacao.eventos_vigentes`) |
+| **Assessor de Planejamento** (IA; 28/10/2026): plano de evangelismo, itinerário de atendimento e visitas, sempre como proposta | papel "planejamento" do mesmo cérebro (`ia/cerebro.py`, `PAPEIS`); rota `POST /api/v1/planejador` (sem ações: nada é marcado pelo app); aba 🗺️ no app |
+| **Gasto por comprovante** (29/10/2026): foto de cupom, nota, recibo ou comprovante (Pix, cartão) no grupo, ou PDF respondido como "comprovante" → a IA (gpt-4o) lê valor, lugar, data e categoria → só no "sim" vira gasto; mesmo comprovante não vira dois gastos; CPF, cartão e nomes não são lidos; a imagem fica só no PC (`app/dados/comprovantes`) | `app/assessor/agentes/comprovante.py` |
+| **Menu do app em grupos** (28/10/2026): Dia a dia · Planejamento · Assessores · Indicadores e sistema · Restritos 🔒 | `app/assessor/web/index.html` |
 | Manual da Igreja (base de consulta, especialista) | `app/assessor/conhecimento/manual.py`; PDF e índice em `app/dados/conhecimento/` (fora do Git) |
 | Tipo da igreja (organizada/grupo), essenciais, lista oficial de departamentos | `app/assessor/pastoral/igrejas.py`, `pastoral/liderancas.py` |
 | Corpo (Pastor One) | `app/assessor/web/` + `app/assessor/api/` |

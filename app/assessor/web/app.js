@@ -447,7 +447,7 @@ function resultadoFidelidadePessoa(p) {
     <p class="vazio">🔒 Só para o pastor. Fonte: ACMS.</p>`;
 }
 
-// Guardadas para a próxima fase (fora do menu, mas o endereço funciona): indicadores e Escola Sabatina
+// Indicadores do Power BI (no menu desde 28/10/2026, a pedido do pastor)
 async function telaIndicadores() {
   estado.catalogo ??= await api("/catalogo");
   const todos = [];
@@ -624,9 +624,127 @@ async function telaSecretario() {
   return null;
 }
 
+// ---------------- Planejamento pastoral: só consulta (itinerário, agenda da ANP, departamentais) ----------------
+// Cada uma é um item próprio do menu (pedido do pastor, 28/10/2026). Direto dos PDFs lidos pelo assessor; para
+// atualizar, o pastor manda o PDF novo no grupo.
+const TITULOS_CONSULTA = { itinerario: "🗓️ Meu itinerário", anp: "📆 Agenda da ANP", departamentais: "🧭 Itinerário dos departamentais" };
+
+// o lugar uma vez só na linha (regra do pastor): "Culto em Uraí" @ Uraí não repete "Uraí"
+const semAcento = (t) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const quando = (e) => {
+  let q = e.fim !== e.inicio ? `${diaMes(e.inicio)} a ${diaMes(e.fim)}` : nomeDia(e.inicio);
+  if (e.hora) q += ` · ${e.hora}${e.hora_fim ? `–${e.hora_fim}` : ""}`;
+  return q;
+};
+
+async function telaConsulta(aba) {
+  const anoGuardado = sessionStorage.getItem(`plan_ano_${aba}`);
+  const q = new URLSearchParams({ ...(anoGuardado ? { ano: anoGuardado } : {}), ...(estado.igreja ? { igreja_id: estado.igreja } : {}) });
+  const d = await api(`/planejamento/${aba}?${q}`);
+  const anoAtual = Number(d.hoje.slice(0, 4));
+  // sem escolha guardada: no ano atual abre o mês atual; em outro ano, o ano todo
+  const mes = sessionStorage.getItem(`plan_mes_${aba}`) ?? (d.ano === anoAtual ? d.hoje.slice(5, 7) : "");
+  const ini = mes ? `${d.ano}-${mes}-01` : `${d.ano}-01-01`, fim = mes ? `${d.ano}-${mes}-31` : `${d.ano}-12-31`;
+  const eventos = d.eventos.filter((e) => e.inicio <= fim && e.fim >= ini);
+  const comDep = aba !== "itinerario";
+
+  const porMes = {};
+  eventos.forEach((e) => { const m = e.inicio < ini ? +ini.slice(5, 7) : +e.inicio.slice(5, 7); (porMes[m] ??= []).push(e); });
+  const blocos = Object.keys(porMes).sort((a, b) => a - b).map((m) => `<div class="cartao"><h2>${esc(MESES[m - 1])} de ${d.ano} (${porMes[m].length})</h2>
+    <div class="tabela-rolagem"><table class="quebra"><tbody>${porMes[m].map((e) => `<tr class="${e.fim < d.hoje ? "passado" : ""}">
+      <td class="num">${esc(quando(e))}</td>
+      <td><strong>${esc(e.titulo)}</strong>${e.revisar ? ` <span class="selo estimado" title="Leitura do PDF ainda não conferida">🔎 a conferir</span>` : ""}
+        ${e.local && !semAcento(e.titulo).includes(semAcento(e.local)) ? `<br><span class="vazio">📍 ${esc(e.local)}</span>` : ""}</td>
+      ${comDep ? `<td class="vazio">${esc(e.departamento)}</td>` : ""}
+      ${d.por_igreja && !d.igreja ? `<td>${e.igreja && !semAcento(`${e.titulo} ${e.local}`).includes(semAcento(e.igreja)) ? `<span class="selo">⛪ ${esc(e.igreja)}</span>` : ""}</td>` : ""}
+    </tr>`).join("")}</tbody></table></div></div>`).join("");
+
+  const porIgreja = d.por_igreja ? `<div class="cartao"><h2>⛪ Atendimento por igreja em ${d.ano}</h2>
+    <div class="tabela-rolagem"><table><thead><tr><th>Igreja</th><th class="n">No ano</th><th>Último</th><th>Próximo</th></tr></thead>
+    <tbody>${d.por_igreja.map((i) => `<tr class="clicavel" data-nome-igreja="${esc(i.igreja)}" tabindex="0"><td>${esc(i.igreja)}</td>
+      <td class="n ${i.atendimentos ? "" : "baixo"}">${i.atendimentos || "nenhum"}</td>
+      <td>${i.ultimo ? esc(dataBR(i.ultimo)) : `<span class="vazio">—</span>`}</td>
+      <td>${i.proximo ? esc(dataBR(i.proximo)) : `<span class="vazio">nada marcado</span>`}</td></tr>`).join("")}</tbody></table></div>
+    <p class="vazio">Contagem pelos compromissos que citam a igreja no título ou no local (nome ou apelido). Toque numa igreja para ver só a dela.</p></div>` : "";
+
+  const opcoes = (lista, atual) => lista.map(([v, r]) => `<option value="${esc(v)}" ${String(v) === String(atual) ? "selected" : ""}>${esc(r)}</option>`).join("");
+  const fontes = d.fontes.map((f) => `"${f.pdf}" (versão ${f.versao}${f.lido_em ? `, lido em ${dataBR(f.lido_em)}` : ""}${f.de ? `, de ${dataBR(f.de)} a ${dataBR(f.ate)}` : ""})`).join("; ");
+  $("#conteudo").innerHTML = `<h1>${esc(TITULOS_CONSULTA[aba])}</h1>
+    <div class="controles">
+      <label>Ano<select id="plan-ano">${opcoes(d.anos.map((a) => [a, a]), d.ano)}</select></label>
+      <label>Mês<select id="plan-mes">${opcoes([["", "Ano todo"], ...MESES.map((m, i) => [String(i + 1).padStart(2, "0"), m])], mes)}</select></label>
+      ${d.igreja ? `<span class="selo">⛪ só ${esc(d.igreja)}</span>` : ""}
+    </div>
+    ${d.sem_fonte ? `<p class="cartao vazio">${esc(d.sem_fonte)}</p>` : ""}
+    ${aba !== "anp" && !d.sem_fonte ? porIgreja : ""}
+    ${blocos || (d.sem_fonte ? "" : `<p class="cartao vazio">Nada ${mes ? `em ${esc(MESES[+mes - 1])}` : "nesse ano"}${d.igreja ? ` para ${esc(d.igreja)}` : ""}.</p>`)}
+    ${fontes ? fonte(fontes) : ""}
+    <p class="vazio">Só consulta: nada é alterado aqui. Para atualizar, mande o PDF novo no grupo do WhatsApp.</p>`;
+
+  $("#plan-ano").addEventListener("change", (e) => { sessionStorage.setItem(`plan_ano_${aba}`, e.target.value); sessionStorage.setItem(`plan_mes_${aba}`, ""); mostrar(); });
+  $("#plan-mes").addEventListener("change", (e) => { sessionStorage.setItem(`plan_mes_${aba}`, e.target.value); mostrar(); });
+  $("#conteudo").querySelectorAll("tr[data-nome-igreja]").forEach((tr) => {
+    const abrir = () => { const ig = estado.igrejas.find((i) => i.nome === tr.dataset.nomeIgreja); if (ig) escolherIgreja(ig.id); };
+    tr.addEventListener("click", abrir);
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") abrir(); });
+  });
+  return null;
+}
+
+// ---------------- Assessor de Planejamento (IA): propõe, o pastor decide ----------------
+// A conversa fica só na memória da página (nada guardado no navegador); as últimas trocas vão junto da pergunta.
+const conversaPlanejador = [];
+const EXEMPLOS_PLANEJADOR = ["Monte meu plano de evangelismo de 2027", "Quais igrejas estão com pouco atendimento no itinerário?",
+  "Proponha o itinerário do 1º trimestre de 2027 equilibrando as igrejas", "Como preparar o batismo da Semana Santa?",
+  "O que a ANP tem para a Semana da Primavera?"];
+
+async function telaPlanejador() {
+  const desenhar = () => {
+    $("#lista-plan").innerHTML = conversaPlanejador.length
+      ? [...conversaPlanejador].reverse().map((item) => `<div class="cartao"><p class="pergunta-sec">🙋 ${esc(item.pergunta)}</p>
+          ${item.carregando ? `<p class="vazio">Consultando o itinerário, a agenda da ANP e os dados das igrejas…</p>`
+            : `<div class="resposta-sec">🗺️ ${formatarSecretario(item.resposta)}</div>`}</div>`).join("")
+      : `<p class="vazio">Peça um plano, um itinerário ou uma ideia. Ex.: ${EXEMPLOS_PLANEJADOR.map((e) => `<button class="botao-claro exemplo-sec" type="button">${esc(e)}</button>`).join(" ")}</p>`;
+    document.querySelectorAll(".exemplo-sec").forEach((b) => b.addEventListener("click", () => { $("#pergunta-plan").value = b.textContent; $("#form-plan").requestSubmit(); }));
+  };
+  $("#conteudo").innerHTML = `<h1>🗺️ Assessor de Planejamento</h1>
+    <p class="vazio">Especialista em planejamento pastoral e evangelismo. Cruza o <strong>seu itinerário</strong>, a <strong>agenda da ANP</strong>,
+      os <strong>departamentais</strong> e os dados de cada igreja. Tudo o que ele monta é <strong>proposta</strong>: nada é marcado daqui.
+      Para pôr na agenda, peça no grupo do WhatsApp.</p>
+    <form id="form-plan" class="cartao form-sec">
+      <label for="pergunta-plan">O que vamos planejar?</label>
+      <textarea id="pergunta-plan" rows="3" maxlength="2000" placeholder="Ex.: Monte meu plano de evangelismo de 2027" required></textarea>
+      <button class="botao" type="submit">Planejar</button>
+    </form>
+    <div id="lista-plan"></div>`;
+  $("#form-plan").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const pergunta = $("#pergunta-plan").value.trim();
+    if (pergunta.length < 3) return;
+    const historico = conversaPlanejador.filter((i) => !i.carregando).slice(-3)
+      .flatMap((i) => [["pastor", i.pergunta], ["assessor", i.resposta]]);
+    const item = { pergunta, carregando: true };
+    conversaPlanejador.push(item);
+    $("#pergunta-plan").value = "";
+    desenhar();
+    try {
+      item.resposta = (await api("/planejador", { method: "POST", body: JSON.stringify({ pergunta, historico }) })).resposta;
+    } catch (e) {
+      if (e instanceof PrecisaEntrar) return mostrarLogin();
+      item.resposta = `Não consegui planejar agora: ${e.message}`;
+    }
+    item.carregando = false;
+    desenhar();
+  });
+  desenhar();
+  return null;
+}
+
 // ---------------- navegação ----------------
 const TELAS = { painel: telaPainel, igrejas: telaIgrejas, membros: telaMembros, aniversarios: telaAniversarios, visitas: telaVisitas,
-  agenda: telaAgenda, nomeacoes: telaNomeacoes, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
+  agenda: telaAgenda, itinerario: () => telaConsulta("itinerario"), anp: () => telaConsulta("anp"),
+  departamentais: () => telaConsulta("departamentais"), planejamento: () => telaConsulta("itinerario"), planejador: telaPlanejador,
+  nomeacoes: telaNomeacoes, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
 const nomeIgreja = (id) => estado.igrejas.find((i) => String(i.id) === String(id))?.nome || "";
 
 function escolherIgreja(id) {

@@ -7,13 +7,10 @@ acrescentado à mão no calendário "Itinerário" do Google, sem repetir. Entend
 import re
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select
-
 from assessor.agenda import servico
 from assessor.agentes.base import FUSO, Contexto, Resultado
 from assessor.anp import sincronizacao
 from assessor.comum import MESES, normalizar
-from assessor.models import EventoAnp
 
 DIAS_PADRAO = 30
 DIAS_SEMANA = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
@@ -52,12 +49,8 @@ def dados_itinerario(ctx: Contexto, ini: date, fim: date) -> dict:
     """Os compromissos do itinerário no período, só dados (WhatsApp e aplicativo)."""
     itens = []
     fonte = sincronizacao.ultima_fonte(ctx.s, tipo="itinerario")
-    do_pdf = []
-    if fonte is not None:
-        do_pdf = list(ctx.s.scalars(select(EventoAnp).where(
-            EventoAnp.fonte_id == fonte.id, EventoAnp.status != "ignorado",
-            func.coalesce(EventoAnp.data_fim, EventoAnp.data_inicio) >= ini,
-            EventoAnp.data_inicio <= fim).order_by(EventoAnp.data_inicio, EventoAnp.hora_inicio)))
+    # todos os PDFs do itinerário (um por trimestre): em cada dia vale o mais novo que cobre aquele dia
+    do_pdf = sincronizacao.eventos_vigentes(ctx.s, "itinerario", ini, fim)
     for e in do_pdf:
         itens.append({"inicio": e.data_inicio.isoformat(), "fim": (e.data_fim or e.data_inicio).isoformat(),
                       "hora": f"{e.hora_inicio:%H:%M}" if e.hora_inicio else None, "titulo": e.titulo.strip(),

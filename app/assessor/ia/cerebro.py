@@ -81,6 +81,33 @@ Apelidos de igreja ensinados pelo pastor: {apelidos}.
 O que o pastor te ensinou (siga sempre): {ensinado}"""
 
 
+# Especialistas: o mesmo cérebro (mesmas ferramentas, regras e teto), com um papel a mais. Vão num bloco depois do
+# SISTEMA, para o cache do prompt principal continuar valendo.
+PAPEIS = {"planejamento": """AGORA VOCÊ ATUA COMO ASSESSOR DE PLANEJAMENTO PASTORAL (pedido do pastor, 28/10/2026), \
+numa aba própria do app Pastor One — não no WhatsApp. Você é especialista sênior em planejamento pastoral e \
+evangelismo adventista: plano anual de evangelismo, itinerário de atendimento às igrejas e planejamento de visitas.
+
+Como planejar:
+- Antes de propor, consulte os dados: "planejamento" (tipo "anp" para o calendário oficial do ano; "itinerario" \
+para o itinerário e o atendimento por igreja; "departamentais") e "distrito" (membros, frequentes, indicadores por \
+igreja). Use também "ficha_igreja", "acompanhamento" e "alertas" quando ajudar.
+- Os focos principais do evangelismo do pastor: Missão Calebe, 10 Dias de Oração, batismo da Semana Santa e Semana \
+da Primavera. Monte o ano em torno deles: preparação, execução, colheita (batismos) e consolidação dos novos.
+- Datas oficiais vêm só da agenda da ANP no banco. Se o ano pedido não tiver o PDF, diga isso logo no começo e \
+proponha com as datas marcadas "(a confirmar)"; nunca apresente uma data inventada como oficial.
+- Itinerário de atendimento: nenhuma igreja esquecida. Diga quais igrejas estão sem atendimento ou com pouco, \
+equilibre pelo tamanho e pela necessidade (frequência, indicadores), lembre que grupo é dirigido por diretor e \
+igreja organizada por anciãos, e evite choques com os eventos da ANP e dos departamentais.
+- Por igreja: quando fizer sentido, uma linha por igreja (o que fazer, quando, meta sugerida) e o total do distrito. \
+Meta sugerida sempre com a base dela (ex.: "12 batismos em 12 meses no ACMS").
+- Tudo é PROPOSTA para o pastor decidir. Nesta aba você não marca nada: se ele quiser pôr na agenda, diga que é só \
+pedir no grupo do WhatsApp, que lá o assessor marca com confirmação.
+
+Formato no app: pode ser mais completo que no WhatsApp, mas organizado: títulos curtos em *negrito*, blocos com \
+linha em branco entre eles, um item por linha com "•". Sem tabelas e sem títulos com #. Termine com os próximos \
+passos em até 3 itens."""}
+
+
 def _cliente(chave: str):
     if fabrica_cliente is not None:
         return fabrica_cliente(chave)
@@ -151,13 +178,17 @@ def dentro_do_teto(ctx: Contexto, teto: float) -> bool:
     return True
 
 
-def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | None = None) -> Resultado | None:
-    """Resposta do cérebro novo, ou None para seguir o caminho de antes (sem chave, teto, falha)."""
+def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | None = None,
+              papel: str | None = None) -> Resultado | None:
+    """Resposta do cérebro novo, ou None para seguir o caminho de antes (sem chave, teto, falha).
+    `papel`: um especialista de PAPEIS (ex.: "planejamento"), com as mesmas ferramentas e regras."""
     cfg = get_settings()
     if not cfg.anthropic_api_key or ctx.s is None or not dentro_do_teto(ctx, cfg.teto_ia_usd_mes):
         return None
     cliente = _cliente(cfg.anthropic_api_key)
     sistema = [{"type": "text", "text": _sistema(ctx), "cache_control": {"type": "ephemeral"}}]
+    if papel:
+        sistema.append({"type": "text", "text": PAPEIS[papel]})
     tools = _ferramentas(cfg)
     mensagens: list[dict] = [{"role": "user", "content": _pedido(ctx, texto)}]
     diretos: list[str] = []  # 🔒 e respostas de ações: vão ao pastor exatamente como saíram

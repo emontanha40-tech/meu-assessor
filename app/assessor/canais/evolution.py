@@ -29,6 +29,10 @@ class EvolutionCanal:
             doc = m.get("documentMessage") or (m.get("documentWithCaptionMessage") or {}).get("message", {}).get(
                 "documentMessage", {})
             texto = texto or (doc.get("caption") or "").strip()
+        elif m.get("imageMessage"):  # foto (ex.: cupom fiscal): a legenda vem junto
+            tipo = "imagem"
+            doc = m["imageMessage"]
+            texto = texto or (doc.get("caption") or "").strip()
         elif texto:
             tipo = "texto"
         else:

@@ -11,7 +11,7 @@ from typing import Protocol
 class MensagemRecebida:
     wa_id: str
     chat_id: str
-    tipo: str  # texto | audio | documento | outro
+    tipo: str  # texto | audio | documento | imagem | outro
     texto: str = ""
     bruto: dict = field(default_factory=dict)  # key + message originais, para baixar mídia
     nome_arquivo: str = ""

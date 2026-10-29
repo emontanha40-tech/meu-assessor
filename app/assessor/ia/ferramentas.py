@@ -26,6 +26,7 @@ from assessor.indicadores import painel
 from assessor.models import Igreja, Membro
 from assessor.mordomia import fidelidade, fidelidade_whatsapp
 from assessor.pastoral import aniversarios, escola_sabatina, escola_sabatina_whatsapp, liderancas
+from assessor.planejamento import consulta
 
 MAX_ITENS = 150  # listas maiores que isso vão cortadas, com aviso à IA (nunca em silêncio)
 
@@ -126,6 +127,25 @@ def _agenda(ctx: Contexto, a: dict) -> dict:
     pausas = [{"data": dia["data"], "motivo": dia["pausa"]} for dia in d["agenda"]["dias"] if dia["pausa"]]
     return {"periodo": [d["agenda"]["inicio"], d["agenda"]["fim"]], "pausas_da_rotina": pausas,
             "rotina_omitida": rotina, **_cortar(eventos, "eventos"), "fonte": "Google Agenda (consultada agora)"}
+
+
+def _planejamento(ctx: Contexto, a: dict) -> dict:
+    """Os PDFs lidos (itinerário, agenda da ANP, departamentais) de um ano, com o atendimento por igreja."""
+    tipo = a.get("tipo") or "anp"
+    if tipo not in consulta.TIPOS:
+        raise ErroFerramenta(f"tipo desconhecido: {tipo!r} (use itinerario, anp ou departamentais)")
+    hoje = ctx.agora.date()
+    ano = int(a.get("ano") or hoje.year)
+    d = consulta.dados_consulta(ctx.s, tipo, ano, hoje, _igreja(ctx, a.get("igreja")))
+    eventos = d["eventos"]
+    if mes := a.get("mes"):
+        ini, fim = f"{ano}-{int(mes):02d}-01", f"{ano}-{int(mes):02d}-31"
+        eventos = [e for e in eventos if e["inicio"] <= fim and e["fim"] >= ini]
+    eventos = [{k: v for k, v in e.items() if v not in (None, "", False)} for e in eventos]
+    fontes = "; ".join(f"{f['pdf']} (versão {f['versao']}, lido em {f['lido_em']})" for f in d["fontes"])
+    return {"tipo": d["titulo"], "ano": ano, "anos_com_dados": d["anos"], **_cortar(eventos, "eventos"),
+            **({"atendimento_por_igreja": d["por_igreja"]} if d["por_igreja"] is not None else {}),
+            **({"falta": d["sem_fonte"]} if d["sem_fonte"] else {}), "fonte": fontes or "nenhum PDF desse ano"}
 
 
 def _itinerario(ctx: Contexto, a: dict) -> dict:
@@ -329,6 +349,16 @@ FERRAMENTAS: list[Ferramenta] = [
                "página. Busque de novo com outros termos se precisar.",
                {"consulta": {"type": "string", "description": "Assunto ou palavras-chave, em português"}},
                ["consulta"], _manual),
+    Ferramenta("planejamento", "Agendas em PDF de um ANO inteiro (ou de um mês): 'anp' = agenda e calendário "
+               "oficial da Associação (Missão Calebe, 10 Dias de Oração, Semana Santa, Semana da Primavera, "
+               "concílios, eventos por departamento); 'itinerario' = itinerário do pastor, com o atendimento por "
+               "igreja (quantos compromissos no ano, último e próximo, inclusive igrejas sem nenhum); "
+               "'departamentais' = itinerário dos departamentais. Use para planejar o ano e o evangelismo. Se o ano "
+               "não tiver PDF, o resultado diz o que falta.",
+               {"tipo": {"type": "string", "enum": ["anp", "itinerario", "departamentais"]},
+                "ano": {"type": "integer", "description": "Ano, ex.: 2027"},
+                "mes": {"type": "integer", "description": "Opcional: 1 a 12"}, "igreja": _IGREJA},
+               ["tipo", "ano"], _planejamento),
     Ferramenta("sistema", "Situação das automações do assessor e custo da IA.", {}, [], _sistema),
     # 🔒 restritas
     Ferramenta("fidelidade_pessoa", "🔒 Fidelidade (dízimo/oferta) de UMA pessoa. O resultado vai direto ao "

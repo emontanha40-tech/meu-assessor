@@ -177,3 +177,12 @@ th.grupo-dep { text-align: left; background: rgba(200, 162, 74, .14); color: var
 .resposta-sec { line-height: 1.55; overflow-wrap: anywhere; }
 .trecho { color: var(--suave); font-size: 13px; }
 .exemplo-sec { margin: 4px 4px 0 0; }
+
+/* Planejamento: compromissos que já passaram ficam apagados */
+tr.passado td { opacity: .55; }
+
+/* Menu em grupos (Dia a dia, Planejamento, Assessores…): rola quando não cabe na tela */
+.menu { overflow-y: auto; }
+.menu-grupo { margin: 12px 12px 2px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  color: rgba(229, 231, 235, .55); }
+.menu .menu-grupo:first-of-type { margin-top: 0; }

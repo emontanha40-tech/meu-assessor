@@ -75,7 +75,7 @@ def test_prompt_proprio_para_itinerario():
 def test_sim_sozinho_pergunta_o_tipo_sem_gastar_a_confirmacao(s, api):
     enviar_pdf(s, pdf_simples(["ITINERARIO NOV"]), "itinerario.pdf")
     r = coordenar("sim", None, ctx(s, api))
-    assert "é o *calendário de eventos* ou o *itinerário pastoral*?" in r.resposta
+    assert "é o *calendário de eventos*, o *itinerário pastoral* ou um *comprovante*?" in r.resposta
     assert s.scalar(select(AgendaFonte)) is None  # ainda não leu
 
 

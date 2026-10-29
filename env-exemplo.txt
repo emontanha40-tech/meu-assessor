@@ -29,5 +29,11 @@ RESUMO_DIARIO_HORA=06:30
 # Chave da OpenAI (https://platform.openai.com/api-keys) - IA e transcricao de audio
 OPENAI_API_KEY=
 
+# Chave do Claude (https://console.anthropic.com/settings/keys) - cérebro novo e Assessor de Planejamento.
+# Vazio = o WhatsApp segue com a OpenAI e o Assessor de Planejamento fica indisponível.
+ANTHROPIC_API_KEY=
+# Teto de gasto da IA por mês, em dólares (aviso a 80%; acima disso o cérebro pausa)
+TETO_IA_USD_MES=25
+
 # Opcional: cotação do dólar para o "custo da IA" aparecer também em reais (ex.: 5.40). Vazio = só em dólar.
 DOLAR_BRL=

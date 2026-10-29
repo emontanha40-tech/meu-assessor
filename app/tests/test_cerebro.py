@@ -1,4 +1,5 @@
 """Cérebro novo (Claude com ferramentas): testado com um cliente simulado, sem gastar nada nem sair do PC."""
+import json
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace as NS
@@ -181,3 +182,37 @@ def test_lembra_o_que_o_pastor_ensinou_e_o_distrito_vem_da_configuracao(s, monke
     assert "💡" in sistema and "Nunca mude nada sozinho" in sistema  # busca melhorias, sem passar das regras
     busca = next(t for t in c.pedidos[0]["tools"] if t.get("name") == "web_search")
     assert busca["user_location"]["city"] == "Cidade Nova"
+
+
+# ---------------- Assessor de Planejamento (papel do cérebro, 28/10/2026) ----------------
+
+def test_planejador_usa_o_mesmo_cerebro_com_o_papel_e_le_a_agenda_da_anp(s):
+    from tests.test_planejamento import pdf
+    pdf(s, "anp", 1, [("Semana Santa", datetime(2027, 3, 21).date(), datetime(2027, 3, 27).date(), "")])
+    cli = ClienteFalso([resp([ferramenta("planejamento", {"tipo": "anp", "ano": 2027})], "tool_use"),
+                        resp([texto("*Plano 2027*\n• Semana Santa de 21 a 27/03")])])
+    cerebro.fabrica_cliente = lambda chave: cli
+    r = cerebro.responder("monte meu plano de evangelismo de 2027", Contexto(s=s, agora=AGORA), papel="planejamento")
+    assert r.resposta == "*Plano 2027*\n• Semana Santa de 21 a 27/03"
+    sistema = cli.pedidos[0]["system"]
+    assert len(sistema) == 2 and "ASSESSOR DE PLANEJAMENTO PASTORAL" in sistema[1]["text"]
+    assert "cache_control" in sistema[0] and "cache_control" not in sistema[1]  # o prompt principal segue em cache
+    resultado = cli.pedidos[1]["messages"][-1]["content"][0]["content"]
+    assert "Semana Santa" in resultado and "2027-03-21" in resultado
+
+
+def test_planejador_no_app_nao_faz_acoes(s):
+    cli = ClienteFalso([resp([ferramenta("acao", {"pedido": "marcar culto em Uraí dia 9"})], "tool_use"),
+                        resp([texto("Para marcar, peça no grupo do WhatsApp.")])])
+    cerebro.fabrica_cliente = lambda chave: cli
+    r = cerebro.responder("marca culto em Uraí", Contexto(s=s, agora=AGORA), legado=None, papel="planejamento")
+    erro = cli.pedidos[1]["messages"][-1]["content"][0]
+    assert erro["is_error"] and "não consigo" in json.loads(erro["content"])["erro"]
+    assert r.resposta == "Para marcar, peça no grupo do WhatsApp."
+
+
+def test_ferramenta_planejamento_diz_o_que_falta(s):
+    from assessor.ia import ferramentas
+    r = ferramentas.executar(Contexto(s=s, agora=AGORA), "planejamento", {"tipo": "anp", "ano": 2027})
+    assert "agenda da ANP de 2027" in r.para_ia and not r.erro
+    assert ferramentas.executar(Contexto(s=s, agora=AGORA), "planejamento", {"tipo": "outro", "ano": 2027}).erro

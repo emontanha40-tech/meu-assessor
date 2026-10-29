@@ -47,8 +47,10 @@ def _quando(ev: EventoAnp) -> str:
 
 
 def tipo_da_resposta(texto: str) -> str | None:
-    """'é a agenda da associação' → anp; 'meu itinerário' → itinerario; senão None."""
+    """'é a agenda da associação' → anp; 'meu itinerário' → itinerario; 'é um cupom' → comprovante; senão None."""
     t = extracao.normalizar_titulo(texto)
+    if re.search(r"\b(comprovante|cupom|recibo|nota fiscal|gasto|despesa|boleto)\b", t):
+        return "comprovante"
     if "itinerario" in t or "roteiro" in t or "atendimento" in t:
         return "itinerario"
     if re.search(r"\banp\b", t) or any(p in t for p in ("associacao", "oficial", "evento", "calendario", "anual")):
@@ -82,8 +84,9 @@ def receber_documento(s: Session, canal: Canal, msg: MensagemRecebida, agora: da
                                           f"Manda *{info['comando']}* pra ver os eventos.")
     confirmacoes.criar(s, "processar_pdf", {"documento_id": doc.id}, agora, minutos=60)
     return Resultado("documento", f"Recebi *{doc.nome}*. É o *calendário de eventos da ANP* ou o seu "
-                                  "*itinerário pastoral*?\nResponde *eventos* ou *itinerário* (ou *não* pra deixar "
-                                  "quieto). Eu leio e te mostro tudo *antes* de colocar qualquer coisa na agenda.",
+                                  "*itinerário pastoral*? Ou um *comprovante de gasto*?\nResponde *eventos*, "
+                                  "*itinerário* ou *comprovante* (ou *não* pra deixar quieto). Eu leio e te mostro "
+                                  "tudo *antes* de colocar qualquer coisa na agenda ou nas finanças.",
                      "institucional")
 
 
@@ -130,11 +133,19 @@ def processar(ctx: Contexto, documento_id: int, tipo: str) -> str:
     remover_repetidos(eventos)
     eventos = [e for e in eventos if e.status != "ignorado"]
     anterior = sincronizacao.ultima_fonte(s, exceto_id=fonte.id, tipo=tipo)
-    if anterior:
+    antigos = []
+    if anterior and eventos:
+        # só o período que o PDF novo cobre: a agenda de 2027 não "some" com a de 2026, nem o itinerário de um
+        # trimestre com o do trimestre anterior
+        ini = min(e.data_inicio for e in eventos)
+        fim = max(e.data_fim or e.data_inicio for e in eventos)
         antigos = list(s.scalars(select(EventoAnp).where(EventoAnp.fonte_id == anterior.id,
-                                                         EventoAnp.status != "ignorado")))
+                                                         EventoAnp.status != "ignorado",
+                                                         EventoAnp.data_inicio >= ini, EventoAnp.data_inicio <= fim)))
+    if antigos:
         comp = comparar(eventos, antigos)
     else:
+        anterior = None  # nada em comum com o PDF anterior: é um período novo, não uma versão nova
         comp = Comparacao(novos=eventos)
     if ctx.agenda is not None:
         cruzar_com_google(ctx, eventos, tipo)

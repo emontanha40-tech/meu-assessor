@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from assessor import automacoes, status_whatsapp
-from assessor.agentes import institucional
+from assessor.agentes import comprovante, institucional
 from assessor.agentes.base import FUSO, Contexto
 from assessor.agentes.coordenador import coordenar
 from assessor.canais.base import Canal, MensagemRecebida
@@ -114,6 +114,10 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
             registro.texto = msg.nome_arquivo or msg.texto
             res = institucional.receber_documento(s, canal, msg, Contexto().agora)
             resposta, intencao = res.resposta, res.intencao
+        elif msg.tipo == "imagem":  # foto de cupom ou comprovante: lê e pergunta antes de anotar o gasto
+            registro.texto = msg.texto or "[imagem]"
+            res = comprovante.receber_imagem(s, canal, msg, ia, Contexto().agora, mensagem_id=registro.id)
+            resposta, intencao = res.resposta, res.intencao
         elif (texto := _texto_da_mensagem(msg, canal, ia)) is None:
             resposta, intencao = _resposta_sem_texto(msg, ia)
         else:
@@ -163,4 +167,5 @@ def _resposta_sem_texto(msg: MensagemRecebida, ia: ProvedorIA | None) -> tuple[s
         if ia is None:
             return "Recebi seu áudio, mas pra ouvir ele eu preciso da OPENAI_API_KEY no arquivo .env.", "sem_ia"
         return "Não consegui entender o áudio. Pode mandar de novo ou escrever?", "audio_vazio"
-    return "Por enquanto eu entendo só texto e áudio.", "nao_suportado"
+    return ("Por enquanto eu entendo texto, áudio, foto de comprovante de gasto e PDF (agenda, itinerário ou "
+            "comprovante).", "nao_suportado")

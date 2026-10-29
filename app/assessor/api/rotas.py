@@ -25,6 +25,7 @@ from assessor.indicadores.catalogo import CATALOGO
 from assessor.models import Igreja, SessaoApp, UsuarioApp
 from assessor.mordomia import fidelidade
 from assessor.pastoral import aniversarios, escola_sabatina
+from assessor.planejamento import consulta as planejamento
 from assessor.relatorios import pdf
 
 COOKIE = "pastorone_sessao"
@@ -409,6 +410,43 @@ def secretario_perguntar(p: Pergunta, _=Depends(sessao_valida), s: Session = Dep
     if len(pergunta) < 3:
         raise HTTPException(422, "escreva a pergunta")
     return secretario.responder(pergunta[:1000], obter_ia(), s)
+
+
+# ---------------- Planejamento pastoral (consulta: itinerário, agenda da ANP, departamentais) ----------------
+
+@router.get("/planejamento/{tipo}")
+def planejamento_consulta(tipo: str, ano: int | None = None, igreja_id: int | None = None,
+                          _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    hoje = agora().date()
+    if tipo not in planejamento.TIPOS:
+        raise HTTPException(404, "consulta não encontrada")
+    if ano is not None and not 2000 <= ano <= 2100:
+        raise HTTPException(422, "ano inválido")
+    return planejamento.dados_consulta(s, tipo, ano or hoje.year, hoje, _igreja(s, igreja_id))
+
+
+class PerguntaPlanejador(BaseModel):
+    pergunta: str
+    historico: list[tuple[str, str]] = []  # conversa da aba (quem, texto), mais antiga primeiro
+
+
+@router.post("/planejador")
+def planejador_perguntar(p: PerguntaPlanejador, _=Depends(sessao_valida), s: Session = Depends(banco),
+                         agenda_factory=Depends(obter_agenda_factory)) -> dict:
+    """Assessor de Planejamento: o cérebro com o papel de planejador. Só propõe (sem a ferramenta de ações:
+    nada é marcado pelo app). POST só porque a pergunta vai no corpo; registra o custo da IA, como toda pergunta."""
+    from assessor.ia import cerebro
+    pergunta = p.pergunta.strip()
+    if len(pergunta) < 3:
+        raise HTTPException(422, "escreva a pergunta")
+    historico = [(("pastor" if quem == "pastor" else "assessor"), texto[:1500]) for quem, texto in p.historico[-6:]]
+    ctx = Contexto(s=s, agenda=agenda_factory(s), agora=agora(), historico=historico)
+    r = cerebro.responder(pergunta[:2000], ctx, legado=None, papel="planejamento")
+    if r is None:
+        return {"resposta": "O Assessor de Planejamento precisa da IA (Claude), que não está disponível agora: falta a "
+                            "chave ANTHROPIC_API_KEY, a IA chegou ao teto do mês ou a API falhou. Tente de novo mais "
+                            "tarde.", "disponivel": False}
+    return {"resposta": r.resposta, "disponivel": True}
 
 
 @router.get("/alertas")

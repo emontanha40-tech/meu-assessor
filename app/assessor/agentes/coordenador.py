@@ -10,7 +10,8 @@ from calendar import monthrange
 
 from assessor import alertas, alertas_whatsapp, automacoes, automacoes_whatsapp, confirmacoes
 from assessor.agenda import pausas
-from assessor.agentes import acompanhamento, agenda, comandos, institucional, itinerario, membros, registro, resumo
+from assessor.agentes import (acompanhamento, agenda, comandos, comprovante, institucional, itinerario, membros,
+                              registro, resumo)
 from assessor.agentes.base import Contexto, Resultado, com_historico, tratamento
 from assessor.comum import normalizar
 from assessor.config import get_settings
@@ -20,7 +21,8 @@ from assessor.indicadores import leituras
 from assessor.pastoral import aniversarios, liderancas
 from assessor.relatorios import pedido as pedido_relatorio
 
-EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES, **pausas.EXECUTORES}
+EXECUTORES = {**agenda.EXECUTORES, **institucional.EXECUTORES, **comandos.EXECUTORES, **pausas.EXECUTORES,
+              **comprovante.EXECUTORES}
 
 # intenção -> (nome amigável, etapa do roadmap em que o agente entra; None = ativo)
 AGENTES: dict[str, tuple[str, str | None]] = {
@@ -453,8 +455,13 @@ def _resposta_tipo_pdf(texto: str, ctx: Contexto, tipo: str | None = None) -> Re
     tipo = tipo or institucional.tipo_da_resposta(texto)
     if tipo is None:
         if confirmacoes.classificar_resposta(texto) == "sim":
-            return Resultado("documento", "Beleza! Só me diz: é o *calendário de eventos* ou o *itinerário pastoral*?")
+            return Resultado("documento", "Beleza! Só me diz: é o *calendário de eventos*, o *itinerário pastoral* ou "
+                                          "um *comprovante*?")
         return None  # "não" e outras mensagens seguem o caminho normal
+    if tipo == "comprovante":  # PDF de nota, boleto pago ou comprovante do banco: lê e pergunta antes de anotar
+        pend.status = "confirmada"
+        ctx.s.commit()
+        return comprovante.ler_documento(ctx, pend.payload["documento_id"])
     pend.payload = {**pend.payload, "tipo": tipo}
     return _resolver_confirmacao(pend, "sim", ctx)
 

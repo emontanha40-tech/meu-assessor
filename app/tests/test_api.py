@@ -188,11 +188,11 @@ def test_rotas_devolvem_os_mesmos_dados_do_assessor(cliente, segredo, fabrica):
 def test_api_e_so_leitura():
     escrita = [(r.path, m) for r in rotas.router.routes for m in r.methods if m not in ("GET", "HEAD")]
     # /secretario é POST só para a pergunta ir no corpo; não altera dados (só registra o custo da IA)
-    # /secretario e /fidelidade/pessoa são POST só para o texto (pergunta, nome) ir no corpo, fora do endereço e dos
-    # registros do servidor; não alteram dados
+    # /secretario, /planejador e /fidelidade/pessoa são POST só para o texto (pergunta, nome) ir no corpo, fora do
+    # endereço e dos registros do servidor; não alteram dados (o planejador só propõe: sem a ferramenta de ações)
     assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
-                               ("/api/v1/fidelidade/pessoa", "POST"), ("/api/v1/sair", "POST"),
-                               ("/api/v1/secretario", "POST")]
+                               ("/api/v1/fidelidade/pessoa", "POST"), ("/api/v1/planejador", "POST"),
+                               ("/api/v1/sair", "POST"), ("/api/v1/secretario", "POST")]
 
 
 # ---------------- o pastor cria o próprio acesso ----------------

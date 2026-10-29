@@ -84,7 +84,14 @@ def test_gerador_recusa_banco_que_nao_e_demo():
 def test_dados_ficticios_completos_e_so_uma_vez(s, tmp_path):
     hoje = date(2026, 10, 25)
     resumo = semear.semear(s, hoje, random.Random(1))
-    assert resumo == {"igrejas": 5, "membros": 180, "meses_de_indicadores": 6}
+    assert resumo == {"igrejas": 5, "membros": 180, "meses_de_indicadores": 6, "agendas": 62}
+    from assessor.planejamento import consulta
+    plano = consulta.dados_consulta(s, "itinerario", 2026, hoje)
+    assert len(plano["eventos"]) == 53
+    sem_atendimento = [i["igreja"] for i in plano["por_igreja"] if not i["atendimentos"]]
+    assert sem_atendimento == ["Exemplo Boa Vista"]  # de propósito, para a tela mostrar o "nenhum"
+    assert len(consulta.dados_consulta(s, "anp", 2026, hoje)["eventos"]) == 6
+    assert semear.semear_agendas(s, hoje) == 0  # não repete
     assert all(i.nome.startswith("Exemplo ") for i in s.scalars(select(Igreja)))
     assert s.scalar(select(func.count()).select_from(Membro)) == 180
     assert s.scalar(select(func.count(func.distinct(IndicadorValor.periodo)))) == 6

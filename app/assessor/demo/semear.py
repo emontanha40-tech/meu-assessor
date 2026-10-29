@@ -24,8 +24,8 @@ from assessor.comum import normalizar
 from assessor.config import get_settings
 from assessor.indicadores import leituras
 from assessor.indicadores.catalogo import CATALOGO, pontos
-from assessor.models import (EstudoBiblico, FidelidadeMembro, Igreja, Lider, LoteImportacao, Membro, OrgUnidade,
-                             PresencaES, Registro, UsuarioApp, Visita)
+from assessor.models import (AgendaFonte, Documento, EstudoBiblico, EventoAnp, FidelidadeMembro, Igreja, Lider,
+                             LoteImportacao, Membro, OrgUnidade, PresencaES, Registro, UsuarioApp, Visita)
 
 IGREJAS = ("Exemplo Central", "Exemplo Jardim", "Exemplo Vila Nova", "Exemplo Santa Luz", "Exemplo Boa Vista")
 TAMANHOS = (70, 45, 30, 22, 13)
@@ -158,7 +158,53 @@ def semear(s: Session, hoje: date, rnd: random.Random | None = None) -> dict:
                 else:
                     leitura["distrito"] = {"geral": geral, "indicadores": ind}
             leituras.gravar(s, leitura)
-    return {"igrejas": len(igrejas), "membros": len(membros), "meses_de_indicadores": len(MESES)}
+    return {"igrejas": len(igrejas), "membros": len(membros), "meses_de_indicadores": len(MESES),
+            "agendas": semear_agendas(s, hoje)}
+
+
+def _pdf_demo(s: Session, tipo: str, nome: str, eventos: list[tuple]) -> int:
+    """Um "PDF lido" fictício (não há arquivo): (título, início, fim, local, departamento)."""
+    doc = Documento(nome=nome, mimetype="application/pdf", sha256=secrets.token_hex(32), caminho="demo", origem="demo")
+    s.add(doc)
+    s.flush()
+    fonte = AgendaFonte(tipo=tipo, documento_id=doc.id, versao=1, paginas=1, ano_referencia=eventos[0][1].year,
+                        status="processada", processado_em=datetime.now(FUSO))
+    s.add(fonte)
+    s.flush()
+    for n, (titulo, ini, fim, local, depto) in enumerate(eventos):
+        s.add(EventoAnp(fonte_id=fonte.id, chave=f"demo-{tipo}-{n}", titulo=titulo, data_inicio=ini, data_fim=fim,
+                        local=local, departamento=depto, pagina=1, confianca="alta", status="sincronizado"))
+    return len(eventos)
+
+
+def semear_agendas(s: Session, hoje: date) -> int:
+    """Itinerário, agenda da ANP e itinerário dos departamentais fictícios do ano atual (aba Planejamento).
+    A última igreja fica de propósito sem atendimento, para a tela mostrar o "nenhum"."""
+    if s.scalar(select(AgendaFonte.id).limit(1)) is not None:
+        return 0
+    ano = hoje.year
+    atendidas = IGREJAS[:-1]
+    primeiro = date(ano, 1, 1) + timedelta(days=(5 - date(ano, 1, 1).weekday()) % 7)  # 1º sábado do ano
+    sabados = [d for k in range(53) if (d := primeiro + timedelta(days=7 * k)).year == ano]
+    itinerario = [(f"{'Santa Ceia' if k % 13 == 12 else 'Culto'} em {atendidas[k % len(atendidas)]}", d, None,
+                   atendidas[k % len(atendidas)], "") for k, d in enumerate(sabados)]
+    itinerario.append(("Comissão Diretiva", sabados[10], None, IGREJAS[0], ""))
+    anp = [("Missão Calebe (exemplo)", date(ano, 1, 16), date(ano, 1, 31), "Associação", "Jovens"),
+           ("10 Dias de Oração (exemplo)", date(ano, 2, 18), date(ano, 2, 28), "", "Ministério Pessoal"),
+           ("Semana Santa (exemplo)", date(ano, 3, 21), date(ano, 3, 28), "", "Evangelismo"),
+           ("Concílio Pastoral (exemplo)", date(ano, 5, 4), date(ano, 5, 7), "Associação", ""),
+           ("Semana da Primavera (exemplo)", date(ano, 9, 19), date(ano, 9, 26), "", "Evangelismo"),
+           ("Batismo da Primavera (exemplo)", date(ano, 9, 26), None, "", "Evangelismo")]
+    departamentais = [("Visita do departamental de Jovens (exemplo)", date(ano, 4, 11), None, IGREJAS[0], "Jovens"),
+                      ("Treinamento de Escola Sabatina (exemplo)", date(ano, 6, 13), None, IGREJAS[1],
+                       "Escola Sabatina"),
+                      ("Visita do departamental de Mordomia (exemplo)", date(ano, 8, 22), None, IGREJAS[2],
+                       "Mordomia")]
+    total = (_pdf_demo(s, "itinerario", f"Itinerário {ano} (exemplo).pdf", itinerario)
+             + _pdf_demo(s, "anp", f"Agenda ANP {ano} (exemplo).pdf", anp)
+             + _pdf_demo(s, "departamentais", f"Departamentais {ano} (exemplo).pdf", departamentais))
+    s.commit()
+    return total
 
 
 def copiar_acessos(s: Session, origem_url: str) -> int:
@@ -191,6 +237,10 @@ def main(argv: list[str]) -> None:
 
     cfg = get_settings()
     conferir_banco_demo(engine.url.database, cfg.modo_demo)
+    if argv[:1] == ["agendas"]:  # só as agendas fictícias, num banco de demonstração que já existe
+        with SessionLocal() as s:
+            print(f"Agendas fictícias criadas: {semear_agendas(s, datetime.now(FUSO).date())} eventos.")
+        return
     with SessionLocal() as s:
         resumo = semear(s, datetime.now(FUSO).date())
         copiados = copiar_acessos(s, origem) if (origem := os.environ.get("ORIGEM_ACESSO_URL")) else 0

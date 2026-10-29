@@ -241,6 +241,17 @@ def test_nova_versao_atualiza_alterados_e_nao_cancela_ausentes(s, api):
     assert s.scalar(select(AgendaFonte).order_by(AgendaFonte.versao.desc())).versao == 2
 
 
+def test_agenda_do_ano_seguinte_nao_e_comparada_com_a_do_ano_anterior(s, api):
+    """A agenda de 2027 é um período novo: os eventos de 2026 não aparecem como "não encontrados" (28/10/2026)."""
+    processar_v1(s, api)
+    coordenar("sim", None, ctx(s, api))
+    v2027 = [{"titulo": "Missão Calebe", "data_inicio": "2027-01-16", "data_fim": "2027-01-30", "confianca": "alta"}]
+    enviar_pdf(s, pdf_simples(["AGENDA 2027"]), "Agenda ANP 2027.pdf")
+    r = coordenar("é a agenda da associação", None, ctx(s, api, IAExtracao(v2027))).resposta
+    assert "encontrei *1 eventos* de 2027" in r
+    assert "Comparando" not in r and "Não cancelei" not in r
+
+
 def test_agenda_anp_lista_proximos_eventos(s, api):
     processar_v1(s, api)
     coordenar("sim", None, ctx(s, api))
