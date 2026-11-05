@@ -133,6 +133,22 @@ docker compose exec app python -m assessor.pastoral.contatos
 
 Também mostra a prévia antes; `--gravar` grava. O telefone do ACMS nunca é alterado.
 
+## Ambiente Python e validação de desenvolvimento
+
+O ambiente desta versão usa **Python 3.14.10**. As dependências diretas ficam em `app/requirements.txt`;
+o Docker instala o conjunto completo fixado em `app/requirements.lock`.
+
+Para validar sem usar o Compose, o `.env`, as integrações reais ou o banco do pastor:
+
+```powershell
+python scripts/validar-python314.py
+```
+
+Requer Docker e Git. O roteiro monta um contexto só com fontes, executa os testes sem rede externa e cria um
+PostgreSQL descartável em rede interna, sem portas publicadas ou volumes persistentes. Ao terminar, remove
+somente os recursos que criou. Não executa migrações. Detalhes, auditoria e limites em
+[`docs/validacao-python314.md`](docs/validacao-python314.md).
+
 ## Estrutura
 
 ```
