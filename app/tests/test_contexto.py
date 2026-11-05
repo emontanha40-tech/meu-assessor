@@ -76,3 +76,9 @@ def test_prompt_lista_o_que_nao_faz():
     assert "AINDA NÃO faz: enviar outras mensagens" in SISTEMA
     assert "SÓ quando o pastor manda" in SISTEMA
     assert "MARCAR/AGENDAR uma visita" in SISTEMA
+
+
+def test_historico_antigo_composto_nao_expoe_trecho_restrito(s):
+    s.add(Mensagem(wa_id="composta", direcao="saida", texto="🤖 Resumo comum\n\n🔒 SEGREDO_FICTICIO"))
+    s.commit()
+    assert historico_recente(s, 999) == [("Assessor", "[dado restrito]")]

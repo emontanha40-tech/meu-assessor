@@ -57,6 +57,7 @@ class Resultado:
     para_pastor: str = ""  # texto restrito entregue direto
     erro: bool = False
     extras: dict = field(default_factory=dict)
+    restrito: bool = False
 
 
 # ---------------- ajudantes ----------------
@@ -376,25 +377,33 @@ FERRAMENTAS: list[Ferramenta] = [
 POR_NOME = {f.nome: f for f in FERRAMENTAS}
 
 
-def definicoes() -> list[dict]:
+def definicoes(permitir_restritas: bool = False) -> list[dict]:
     """Lista estável (mesma ordem sempre: o cache da API depende disso)."""
-    return [f.definicao() for f in FERRAMENTAS]
+    return [f.definicao() for f in FERRAMENTAS if permitir_restritas or not f.restrita]
 
 
 def executar(ctx: Contexto, nome: str, entrada: dict) -> Resultado:
     f = POR_NOME.get(nome)
     if f is None:
         return Resultado(json.dumps({"erro": f"ferramenta desconhecida: {nome}"}), erro=True)
+    if f.restrita and not ctx.permitir_restritas:
+        return Resultado(json.dumps({"erro": "consulta restrita não autorizada neste canal"}), erro=True)
+    if f.restrita:
+        # Nem uma exceção da consulta/formatação pode devolver conteúdo restrito à IA ou aos logs.
+        try:
+            dados = f.executar(ctx, entrada or {})
+            texto = f.formatar(dados) if f.formatar else str(dados)
+        except Exception:
+            return Resultado(json.dumps({"erro": "não foi possível concluir a consulta restrita"}), erro=True)
+        if not texto.startswith(MARCA_RESTRITA):
+            texto = f"{MARCA_RESTRITA} {texto}"
+        return Resultado(json.dumps({"entregue": True, "aviso": "dado restrito entregue direto ao pastor; não "
+                                     "repita nem comente o conteúdo"}, ensure_ascii=False),
+                         para_pastor=texto, restrito=True)
     try:
         dados = f.executar(ctx, entrada or {})
     except ErroFerramenta as e:
         return Resultado(json.dumps({"erro": str(e)}, ensure_ascii=False), erro=True)
     except KeyError as e:
         return Resultado(json.dumps({"erro": f"faltou o parâmetro {e}"}, ensure_ascii=False), erro=True)
-    if f.restrita:
-        texto = f.formatar(dados) if f.formatar else str(dados)
-        if not texto.startswith(MARCA_RESTRITA):
-            texto = f"{MARCA_RESTRITA} {texto}"
-        return Resultado(json.dumps({"entregue": True, "aviso": "dado restrito entregue direto ao pastor; não "
-                                     "repita nem comente o conteúdo"}, ensure_ascii=False), para_pastor=texto)
     return Resultado(json.dumps(dados, ensure_ascii=False, default=str))

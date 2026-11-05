@@ -103,7 +103,8 @@ def test_usa_a_ferramenta_e_responde_com_os_dados_do_banco(s):
     assert p["system"][0]["cache_control"] == {"type": "ephemeral"} and "Cornélio Procópio" in p["system"][0]["text"]
     assert "central = Cornélio Procópio" in p["system"][0]["text"]
     nomes = [t.get("name") for t in p["tools"]]
-    assert {"lideranca", "agenda", "acao", "web_search"} <= set(nomes)
+    assert {"lideranca", "agenda", "web_search"} <= set(nomes)
+    assert "acao" not in nomes  # sem executor autorizado, a ferramenta não é oferecida
     assert "terça, 27/10/2026 09:00" in p["messages"][0]["content"]
     gasto = s.scalar(select(UsoIA))
     assert gasto.operacao == "cerebro" and gasto.custo_usd == Decimal("0.016")  # 2000×$4/M + 400×$20/M
@@ -119,7 +120,7 @@ def test_dado_restrito_vai_direto_ao_pastor_e_a_ia_nao_ve(s):
     c = ClienteFalso([resp([ferramenta("fidelidade_pessoa", {"nome": "Ana Teste"})], "tool_use"),
                       resp([texto("Está aí em cima.")])])
     usar(c)
-    r = cerebro.responder("a Ana é fiel no dízimo?", Contexto(s=s, agora=AGORA))
+    r = cerebro.responder("a Ana é fiel no dízimo?", Contexto(s=s, agora=AGORA, permitir_restritas=True))
     assert r.resposta.startswith(MARCA_RESTRITA) and "Ana Teste" in r.resposta
     para_ia = c.pedidos[1]["messages"][-1]["content"][0]["content"]
     assert "entregue" in para_ia and "11" not in para_ia and "Ana" not in para_ia
@@ -216,3 +217,67 @@ def test_ferramenta_planejamento_diz_o_que_falta(s):
     r = ferramentas.executar(Contexto(s=s, agora=AGORA), "planejamento", {"tipo": "anp", "ano": 2027})
     assert "agenda da ANP de 2027" in r.para_ia and not r.erro
     assert ferramentas.executar(Contexto(s=s, agora=AGORA), "planejamento", {"tipo": "outro", "ano": 2027}).erro
+
+
+@pytest.mark.parametrize("nome", ["fidelidade_pessoa", "escola_sabatina_pessoa", "detalhe_visita", "financas_pessoais"])
+def test_restrita_negada_antes_da_consulta_e_da_auditoria(s, monkeypatch, nome):
+    from dataclasses import replace
+    from assessor.ia import ferramentas
+    from assessor.models import LogAuditoria
+
+    def proibida(*args):
+        pytest.fail("consulta restrita não autorizada chegou ao banco")
+
+    monkeypatch.setitem(ferramentas.POR_NOME, nome, replace(ferramentas.POR_NOME[nome], executar=proibida))
+    r = ferramentas.executar(Contexto(s=s), nome, {})
+    assert r.erro and not r.para_pastor
+    assert "não autorizada" in json.loads(r.para_ia)["erro"]
+    assert s.scalar(select(LogAuditoria)) is None
+
+
+def test_erro_de_ferramenta_restrita_nao_expoe_conteudo(s, monkeypatch, caplog):
+    from dataclasses import replace
+    from assessor.ia import ferramentas
+
+    def falhar(*args):
+        raise ValueError("SEGREDO_FICTICIO_RESTRITO")
+
+    f = ferramentas.POR_NOME["financas_pessoais"]
+    monkeypatch.setitem(ferramentas.POR_NOME, f.nome, replace(f, executar=falhar))
+    r = ferramentas.executar(Contexto(s=s, permitir_restritas=True), f.nome, {})
+    assert r.erro and not r.para_pastor
+    assert "SEGREDO_FICTICIO_RESTRITO" not in r.para_ia + caplog.text
+
+
+@pytest.mark.parametrize("marca", ["", "🔒 "])
+def test_acao_nao_devolve_resposta_legada_ao_prompt(s, marca, caplog):
+    segredo = "SEGREDO_FICTICIO_DA_ACAO"
+    cli = ClienteFalso([resp([ferramenta("acao", {"pedido": "consultar"})], "tool_use"), resp([texto("")])])
+    usar(cli)
+    r = cerebro.responder("consulte", Contexto(s=s, agora=AGORA),
+                          legado=lambda _: Resultado("financas", marca + segredo))
+    assert r.restrito and segredo in r.resposta
+    retorno = cli.pedidos[1]["messages"][-1]["content"]
+    assert segredo not in json.dumps(retorno) + caplog.text
+    assert "entregue" in json.dumps(retorno)
+
+
+def test_resposta_composta_propaga_restricao_mesmo_sem_marca(s, monkeypatch):
+    from assessor.ia import ferramentas
+
+    def executar(ctx, nome, entrada):
+        return ferramentas.Resultado('{"entregue": true}', "CONTEUDO_FICTICIO", restrito=True)
+
+    monkeypatch.setattr(ferramentas, "executar", executar)
+    cli = ClienteFalso([resp([ferramenta("consulta", {})], "tool_use"), resp([texto("Resumo comum")])])
+    usar(cli)
+    r = cerebro.responder("consulte", Contexto(s=s, agora=AGORA))
+    assert r.restrito and "CONTEUDO_FICTICIO" in r.resposta and "Resumo comum" in r.resposta
+
+
+def test_erro_da_acao_nao_vai_ao_prompt_ou_log(s, caplog):
+    def legado(_):
+        raise RuntimeError("SEGREDO_FICTICIO_NO_ERRO")
+
+    r = cerebro._acao({"pedido": "consulte"}, legado)
+    assert r.erro and "SEGREDO_FICTICIO_NO_ERRO" not in r.para_ia + caplog.text

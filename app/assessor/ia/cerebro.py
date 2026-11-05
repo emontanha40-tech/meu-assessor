@@ -139,8 +139,10 @@ def _pedido(ctx: Contexto, texto: str) -> str:
     return "\n\n".join(partes)
 
 
-def _ferramentas(cfg) -> list[dict]:
-    lista = ferramentas.definicoes() + [{
+def _ferramentas(cfg, ctx: Contexto, permitir_acoes: bool) -> list[dict]:
+    lista = ferramentas.definicoes(ctx.permitir_restritas)
+    if permitir_acoes:
+        lista += [{
         "name": "acao", "description": "Faz algo pedido pelo pastor (marcar compromisso, registrar gasto/ganho, "
         "registrar visita, começar ou atualizar estudo bíblico, pausar a rotina, guardar preferência, enviar "
         "felicitação). Passe o pedido em português, completo e claro. A resposta já é mostrada ao pastor.",
@@ -189,9 +191,10 @@ def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | No
     sistema = [{"type": "text", "text": _sistema(ctx), "cache_control": {"type": "ephemeral"}}]
     if papel:
         sistema.append({"type": "text", "text": PAPEIS[papel]})
-    tools = _ferramentas(cfg)
+    tools = _ferramentas(cfg, ctx, legado is not None)
     mensagens: list[dict] = [{"role": "user", "content": _pedido(ctx, texto)}]
     diretos: list[str] = []  # 🔒 e respostas de ações: vão ao pastor exatamente como saíram
+    restrito = False
     uso = {"entrada": 0, "saida": 0, "cache_leitura": 0, "cache_escrita": 0, "pesquisas": 0}
     usadas: list[str] = []
     resposta = None
@@ -219,14 +222,15 @@ def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | No
                     r = ferramentas.executar(ctx, bloco.name, bloco.input)
                 if r.para_pastor:
                     diretos.append(r.para_pastor)
+                restrito = restrito or r.restrito
                 resultados.append({"type": "tool_result", "tool_use_id": bloco.id, "content": r.para_ia,
                                    **({"is_error": True} if r.erro else {})})
             mensagens.append({"role": "user", "content": resultados})
     except anthropic.APIError:
-        log.exception("cérebro novo falhou; seguindo pelo caminho de antes")
+        log.warning("cérebro novo falhou; seguindo pelo caminho de antes")
         _registrar_uso(ctx, cfg, uso)
         if diretos:  # o que já foi entregue (🔒, ações) não se perde
-            return Resultado("ia", "\n\n".join(diretos), "cerebro")
+            return Resultado("ia", "\n\n".join(diretos), "cerebro", restrito=restrito)
         return None
     _registrar_uso(ctx, cfg, uso)
     log.info("cérebro: ferramentas=%s uso=%s", usadas, uso)
@@ -235,16 +239,21 @@ def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | No
     if resposta is not None and resposta.stop_reason == "refusal":
         texto_final = "Não consigo ajudar com esse pedido. Se foi engano, me explique de outro jeito."
     partes = diretos + ([texto_final] if texto_final else [])
-    return Resultado("ia", "\n\n".join(partes) or "Não consegui montar a resposta. Pode repetir?", "cerebro")
+    return Resultado("ia", "\n\n".join(partes) or "Não consegui montar a resposta. Pode repetir?", "cerebro",
+                     restrito=restrito)
 
 
 def _acao(entrada: dict, legado: Callable[[str], Resultado] | None) -> ferramentas.Resultado:
     pedido = str((entrada or {}).get("pedido") or "").strip()
     if not pedido or legado is None:
         return ferramentas.Resultado(json.dumps({"erro": "não consigo fazer isso agora"}), erro=True)
-    r = legado(pedido)
-    return ferramentas.Resultado(json.dumps({"resposta_mostrada_ao_pastor": r.resposta[:1500]}, ensure_ascii=False),
-                                 para_pastor=r.resposta)
+    try:
+        r = legado(pedido)
+    except Exception:
+        return ferramentas.Resultado(json.dumps({"erro": "não foi possível concluir o pedido"}), erro=True)
+    # O legado também atende consultas. Sua resposta nunca retorna ao modelo, mesmo sem a marca visual.
+    return ferramentas.Resultado(json.dumps({"entregue": True, "aviso": "resposta entregue direto ao pastor"}),
+                                 para_pastor=r.resposta, restrito=True)
 
 
 def _texto(resposta) -> str:

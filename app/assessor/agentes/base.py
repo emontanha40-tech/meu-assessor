@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.orm import Session
 
 from assessor.config import get_settings
+from assessor.comum import MARCA_RESTRITA
 from assessor.google.calendar import AgendaAPI
 
 FUSO = ZoneInfo("America/Sao_Paulo")
@@ -23,6 +24,11 @@ class Resultado:
     intencao: str
     resposta: str
     agente: str = "coordenador"
+    restrito: bool = False
+
+    def __post_init__(self):
+        # Compatibilidade com agentes antigos, inclusive respostas compostas.
+        self.restrito = self.restrito or MARCA_RESTRITA in self.resposta
 
 
 @dataclass
@@ -39,6 +45,7 @@ class Contexto:
     historico: list[tuple[str, str]] = field(default_factory=list)  # (quem, texto), mais antiga primeiro
     canal: Any = None  # Canal do WhatsApp, para envios aprovados a terceiros (aniversários)
     enviar_arquivo: Callable[[bytes, str, str], None] | None = None  # (conteúdo, nome do arquivo, legenda) ao grupo
+    permitir_restritas: bool = False  # concedido pelo servidor, nunca pela IA ou pelo cliente
 
 
 DIAS_SEMANA = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]

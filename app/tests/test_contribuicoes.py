@@ -91,7 +91,7 @@ def test_resposta_individual_mes_a_mes(s):
 
 def test_a_ia_nunca_recebe_os_valores(s):
     _importar(s)
-    r = ferramentas.executar(Contexto(s=s), "fidelidade_pessoa", {"nome": "Maria Teste"})
+    r = ferramentas.executar(Contexto(s=s, permitir_restritas=True), "fidelidade_pessoa", {"nome": "Maria Teste"})
     assert "R$ 200,00" in r.para_pastor  # direto ao pastor
     assert "200" not in r.para_ia and "Maria" not in r.para_ia and json.loads(r.para_ia)["entregue"] is True
 

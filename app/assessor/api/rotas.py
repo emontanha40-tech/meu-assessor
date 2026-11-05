@@ -440,7 +440,8 @@ def planejador_perguntar(p: PerguntaPlanejador, _=Depends(sessao_valida), s: Ses
     if len(pergunta) < 3:
         raise HTTPException(422, "escreva a pergunta")
     historico = [(("pastor" if quem == "pastor" else "assessor"), texto[:1500]) for quem, texto in p.historico[-6:]]
-    ctx = Contexto(s=s, agenda=agenda_factory(s), agora=agora(), historico=historico)
+    # Consultas individuais continuam nas rotas próprias, com reconfirmação e auditoria.
+    ctx = Contexto(s=s, agenda=agenda_factory(s), agora=agora(), historico=historico, permitir_restritas=False)
     r = cerebro.responder(pergunta[:2000], ctx, legado=None, papel="planejamento")
     if r is None:
         return {"resposta": "O Assessor de Planejamento precisa da IA (Claude), que não está disponível agora: falta a "

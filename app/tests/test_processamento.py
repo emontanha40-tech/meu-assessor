@@ -175,3 +175,34 @@ def test_falha_da_ia_vira_registro_e_aviso(s, cfg):
     ex = s.scalars(select(ExecucaoAgente)).one()
     assert ex.status == "erro" and "timeout" in ex.erro
     assert canal.enviadas[0][1].startswith("🤖 ⚠️")
+
+
+@pytest.mark.parametrize("resposta,restrito", [("Resumo\n🔒 SEGREDO_FICTICIO", False),
+                                             ("SEGREDO_FICTICIO", True)])
+def test_resposta_restrita_so_vai_ao_canal_sem_historico_ou_log(s, cfg, monkeypatch, caplog, resposta, restrito):
+    from assessor import processamento
+    from assessor.agentes.base import Resultado
+    monkeypatch.setattr(processamento, "coordenar", lambda *a: Resultado("consulta", resposta, restrito=restrito))
+    canal = CanalFake()
+    assert processar(evento("consultar"), s, canal, IAFake(), cfg) == "respondido:consulta"
+    assert "SEGREDO_FICTICIO" in canal.enviadas[0][1]
+    saida = s.scalar(select(Mensagem).where(Mensagem.direcao == "saida"))
+    assert saida.texto == "[dado restrito]"
+    assert s.scalar(select(ExecucaoAgente)).saida == "[dado restrito]"
+    assert "SEGREDO_FICTICIO" not in caplog.text
+
+
+def test_falha_no_envio_restrito_nao_registra_conteudo_da_excecao(s, cfg, monkeypatch, caplog):
+    from assessor import processamento
+    from assessor.agentes.base import Resultado
+    monkeypatch.setattr(processamento, "coordenar", lambda *a: Resultado("consulta", "SEGREDO_FICTICIO", restrito=True))
+
+    class CanalFalha(CanalFake):
+        def enviar_texto(self, chat_id, texto):
+            if "SEGREDO_FICTICIO" in texto:
+                raise RuntimeError(texto)
+            return super().enviar_texto(chat_id, texto)
+
+    assert processar(evento("consultar"), s, CanalFalha(), IAFake(), cfg) == "erro"
+    ex = s.scalar(select(ExecucaoAgente))
+    assert "SEGREDO_FICTICIO" not in ex.erro + ex.saida + caplog.text

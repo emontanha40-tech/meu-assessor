@@ -201,3 +201,41 @@ def test_menu_com_cada_consulta_separada_e_indicadores():
         assert f'data-tela="{tela}"' in html
     assert 'data-tela="planejamento"' not in html  # o endereço antigo continua funcionando, mas sai do menu
     assert html.count('class="menu-grupo"') == 4
+
+
+@pytest.mark.parametrize("expirada", [False, True])
+@pytest.mark.parametrize("nome", ["fidelidade_pessoa", "escola_sabatina_pessoa", "detalhe_visita", "financas_pessoais"])
+def test_planejador_bloqueia_restritas_mesmo_quando_modelo_insiste(
+        cliente, segredo, fabrica, monkeypatch, tmp_path, caplog, expirada, nome):
+    import json
+    from dataclasses import replace
+    from datetime import timedelta
+    from assessor.api import rotas
+    from assessor.config import get_settings
+    from assessor.ia import cerebro, ferramentas
+    from assessor.models import SessaoApp
+    from tests.test_cerebro import ClienteFalso, resp, texto, ferramenta
+
+    assert entrar(cliente, segredo).status_code == 200
+    if expirada:
+        with fabrica() as s:
+            se = s.query(SessaoApp).one()
+            se.confirmado_em = rotas.agora() - timedelta(minutes=11)
+            s.commit()
+    monkeypatch.setenv("DADOS_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-teste")
+    get_settings.cache_clear()
+
+    def proibida(*args):
+        pytest.fail("planejador executou consulta individual restrita")
+
+    f = ferramentas.POR_NOME[nome]
+    monkeypatch.setitem(ferramentas.POR_NOME, nome, replace(f, executar=proibida))
+    cli = ClienteFalso([resp([ferramenta(nome, {})], "tool_use"), resp([texto("Use a consulta protegida no app.")])])
+    monkeypatch.setattr(cerebro, "fabrica_cliente", lambda _: cli)
+    r = cliente.post("/api/v1/planejador", json={"pergunta": "consulte o dado individual"})
+    assert r.status_code == 200
+    nomes = {t.get("name") for t in cli.pedidos[0]["tools"]}
+    assert not ({"acao", "fidelidade_pessoa", "escola_sabatina_pessoa", "detalhe_visita", "financas_pessoais"} & nomes)
+    retorno = cli.pedidos[1]["messages"][-1]["content"][0]
+    assert retorno["is_error"] and "não autorizada" in json.loads(retorno["content"])["erro"]

@@ -36,11 +36,12 @@ def eh_mensagem_de_robo(texto: str) -> bool:
     return texto.lstrip().startswith(PREFIXO_ROBO)
 
 
-def enviar(s: Session, canal: Canal, chat_id: str, texto: str) -> None:
+def enviar(s: Session, canal: Canal, chat_id: str, texto: str, restrito: bool = False) -> None:
     corpo = f"{PREFIXO_ROBO} {texto}"
     wa_id = canal.enviar_texto(chat_id, corpo) or f"saida-{uuid.uuid4()}"
     # gravar o ID faz o eco desta mensagem no webhook cair na deduplicação
-    s.add(Mensagem(wa_id=wa_id, direcao="saida", tipo="texto", texto=corpo))
+    seguro = "[dado restrito]" if restrito or MARCA_RESTRITA in texto else corpo
+    s.add(Mensagem(wa_id=wa_id, direcao="saida", tipo="texto", texto=seguro))
     s.commit()
 
 
@@ -60,7 +61,7 @@ def historico_recente(s: Session, antes_de_id: int, limite: int = 6) -> list[tup
     def texto(m: Mensagem) -> str:
         t = m.texto.removeprefix(PREFIXO_ROBO).strip()
         # respostas com dado restrito (fidelidade individual) nunca vão para a IA externa
-        return "[dado restrito]" if t.startswith(MARCA_RESTRITA) else t[:300]
+        return "[dado restrito]" if MARCA_RESTRITA in t else t[:300]
 
     return [("Pastor" if m.direcao == "entrada" else "Assessor", texto(m)) for m in reversed(msgs) if m.texto]
 
@@ -109,6 +110,8 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
         return "ignorado:duplicada"
 
     execucao = ExecucaoAgente(mensagem_id=registro.id, agente="coordenador", entrada=msg.texto)
+    res = None
+    resposta_restrita = False
     try:
         if msg.tipo == "documento":
             registro.texto = msg.nome_arquivo or msg.texto
@@ -131,19 +134,24 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
                            mensagem_id=registro.id, origem="audio" if msg.tipo == "audio" else "texto",
                            historico=historico_recente(s, registro.id), canal=canal,
                            enviar_arquivo=lambda conteudo, nome, legenda: enviar_documento(
-                               s, canal, msg.chat_id, conteudo, nome, legenda))
+                               s, canal, msg.chat_id, conteudo, nome, legenda), permitir_restritas=True)
             res = coordenar(texto, ia, ctx)
             resposta, intencao = res.resposta, res.intencao
-        enviar(s, canal, msg.chat_id, resposta)
+        resposta_restrita = (res is not None and res.restrito) or MARCA_RESTRITA in resposta
+        enviar(s, canal, msg.chat_id, resposta, restrito=resposta_restrita)
         execucao.intencao = intencao
-        execucao.saida = "[dado restrito]" if resposta.startswith(MARCA_RESTRITA) else resposta
+        execucao.saida = "[dado restrito]" if resposta_restrita else resposta
         s.add(execucao)
         s.commit()
         return f"respondido:{intencao}"
     except Exception as e:  # noqa: BLE001 — qualquer falha vira registro + aviso, nunca silêncio
-        log.exception("falha ao processar mensagem %s", msg.wa_id)
+        if resposta_restrita:
+            log.error("falha ao enviar resposta restrita")
+        else:
+            log.exception("falha ao processar mensagem %s", msg.wa_id)
         s.rollback()
-        execucao.status, execucao.erro = "erro", repr(e)[:2000]
+        execucao.status = "erro"
+        execucao.erro = "falha ao enviar resposta restrita" if resposta_restrita else repr(e)[:2000]
         s.add(execucao)
         s.commit()
         try:
