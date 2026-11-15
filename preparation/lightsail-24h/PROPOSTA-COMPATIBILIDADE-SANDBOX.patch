@@ -1,0 +1,176 @@
+--- a/scripts/protecao/compose_lightsail.py
++++ b/scripts/protecao/compose_lightsail.py
+@@ -54,6 +54,10 @@
+     "E05_INDISPONIVEL": (5, "sandbox obrigatório indisponível"),
+     "E05_PREPARACAO": (5, "perfil de sandbox não preparado"),
+     "E05_APLICACAO": (5, "resposta indica recusa na aplicação do sandbox"),
++    "E05_INICIALIZACAO": (5, "resposta indica recusa na inicialização; causa específica não comprovada"),
++    "E05_PERFIL": (5, "resposta indica falha de leitura ou compilação do perfil"),
++    "E05_INDETERMINADO": (5, "resposta do mecanismo de sandbox sem causa determinada"),
++    "E06_FILHO": (6, "resposta indica falha ao iniciar o executável filho"),
+     "E05_INICIO": (5, "não foi possível iniciar a execução protegida"),
+     "E06_COMPOSE": (6, "resposta indica rejeição da configuração pelo Compose"),
+     "E06_TIMEOUT": (6, "execução protegida excedeu o tempo permitido"),
+@@ -86,11 +90,21 @@
+ 
+ 
+ def _classificar_recusa(stderr):
+-    # Apenas correspondências fixas em memória; não devolver nem persistir o texto.
++    # Somente indícios fixos por linha; não expor erro nem inferir sandbox aninhado.
+     texto = stderr[:65536].lower() if isinstance(stderr, bytes) else b""
+-    if b"sandbox-exec:" in texto and any(x in texto for x in
+-            (b"sandbox_init", b"sandbox_apply", b"error", b"operation not permitted", b"failed")):
+-        return "E05_APLICACAO"
++    for linha in texto.splitlines():
++        linha = linha.strip()
++        if not linha.startswith(b"sandbox-exec:"):
++            continue
++        if linha.startswith(b"sandbox-exec: sandbox_init:"):
++            return "E05_INICIALIZACAO"
++        if any(p in linha for p in (b"error reading profile", b"error loading profile",
++                                    b"error compiling profile", b"syntax error")):
++            return "E05_PERFIL"
++        if b"execvp" in linha or b"failed to execute" in linha:
++            return "E06_FILHO"
++        if b"error" in linha or b"failed" in linha:
++            return "E05_INDETERMINADO"
+     if any(x in texto for x in (b"docker: 'compose' is not a docker command", b"docker: unknown command: docker compose",
+                                b"compose is not a docker command", b"plugin compose is not valid")):
+         return "E03_PLUGIN"
+@@ -108,24 +122,24 @@
+                      "preparation/lightsail-24h/backup-postgres.sh"):
+         p = raiz / relativo
+         if p.is_symlink() or not p.exists() or not p.resolve().is_relative_to(raiz):
+-            raise ValidacaoBloqueada("contextos fixos ausentes ou inválidos")
++            raise ValidacaoBloqueada("E01_FONTES")
+     if not (raiz / "app").is_dir() or not (raiz / "init").is_dir():
+-        raise ValidacaoBloqueada("diretórios de contexto inválidos")
++        raise ValidacaoBloqueada("E01_FONTES")
+     fontes = []
+     for nome, esperado in zip(ARQUIVOS, HASHES_APROVADOS):
+         p = pasta / nome
+         if p.is_symlink() or not p.is_file() or p.stat().st_size > 262144:
+-            raise ValidacaoBloqueada("arquivo Compose fixo inválido")
++            raise ValidacaoBloqueada("E01_FONTES")
+         # O_NOFOLLOW evita troca do arquivo final por link entre stat e leitura.
+         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+         with os.fdopen(fd, "rb") as arquivo:
+             dados = arquivo.read(262145)
+         if len(dados) > 262144 or hashlib.sha256(dados).hexdigest() != esperado:
+-            raise ValidacaoBloqueada("Compose diverge da revisão autorizada; nova revisão necessária")
++            raise ValidacaoBloqueada("E01_FONTES")
+         conteudo = dados.decode("utf-8")
+         # Recusa preventiva. A fronteira efetiva para leituras é o sandbox deny-default.
+         if re.search(r"[\"']?\b(?:env_file|include|extends|configs|credential_spec|provider)[\"']?\s*:", conteudo):
+-            raise ValidacaoBloqueada("referência externa não permitida no Compose")
++            raise ValidacaoBloqueada("E01_FONTES")
+         fontes.append(conteudo)
+     return fontes
+ 
+@@ -171,10 +185,10 @@
+     aprovado = {n: True for n in ("servicos", "perfis", "redes", "portas", "montagens",
+                                    "caminhos", "dependencias", "ambiente_fechado", "sem_fontes_externas")}
+     if not isinstance(modelo, dict):
+-        raise ValidacaoBloqueada("resposta de configuração inválida")
++        raise ValidacaoBloqueada("E07_PROTOCOLO")
+     services, networks, volumes = (modelo.get(n) for n in ("services", "networks", "volumes"))
+     if not all(isinstance(x, dict) for x in (services, networks, volumes)):
+-        raise ValidacaoBloqueada("estrutura de configuração inválida")
++        raise ValidacaoBloqueada("E07_PROTOCOLO")
+     aprovado["servicos"] = set(services) == SERVICOS
+     aprovado["redes"] = set(networks) == {"dados", "cache", "entrada", "dados_demo", "entrada_demo", "saida"}
+     aprovado["montagens"] = set(volumes) == VOLUMES
+@@ -194,13 +208,13 @@
+     grafo = {}
+     for nome, servico in services.items():
+         if nome not in SERVICOS or not isinstance(servico, dict):
+-            raise ValidacaoBloqueada("serviço de configuração inválido")
++            raise ValidacaoBloqueada("E07_PROTOCOLO")
+         if any(k in servico for k in ("env_file", "extends", "configs", "credential_spec", "provider")):
+             aprovado["sem_fontes_externas"] = False
+         aprovado["perfis"] &= servico.get("profiles", []) == PERFIS.get(nome, [])
+         nets = servico.get("networks", {})
+         if not isinstance(nets, dict):
+-            raise ValidacaoBloqueada("redes de serviço inválidas")
++            raise ValidacaoBloqueada("E07_PROTOCOLO")
+         aprovado["redes"] &= set(nets) == REDES[nome]
+         for rede in nets:
+             aprovado["redes"] &= (isinstance(networks.get(rede), dict)
+@@ -208,12 +222,12 @@
+                 and not networks[rede].get("driver_opts"))
+         ports = servico.get("ports", [])
+         if not isinstance(ports, list):
+-            raise ValidacaoBloqueada("portas de serviço inválidas")
++            raise ValidacaoBloqueada("E07_PROTOCOLO")
+         esperado = {"app": 8000, "app_demo": 8001, "evolution": 8080, "n8n": 5678}.get(nome)
+         aprovado["portas"] &= len(ports) == (1 if esperado else 0)
+         for port in ports:
+             if not isinstance(port, dict):
+-                raise ValidacaoBloqueada("porta inválida")
++                raise ValidacaoBloqueada("E07_PROTOCOLO")
+             aprovado["portas"] &= (port.get("host_ip") == "127.0.0.1"
+                 and str(port.get("published")) == str(esperado)
+                 and port.get("target") == (8000 if nome == "app_demo" else esperado)
+@@ -228,14 +242,14 @@
+             aprovado["caminhos"] = False
+         mounts = servico.get("volumes", [])
+         if not isinstance(mounts, list):
+-            raise ValidacaoBloqueada("montagens inválidas")
++            raise ValidacaoBloqueada("E07_PROTOCOLO")
+         observados = set()
+         for mount in mounts:
+             if not isinstance(mount, dict):
+-                raise ValidacaoBloqueada("montagem inválida")
++                raise ValidacaoBloqueada("E07_PROTOCOLO")
+             target = mount.get("target")
+             if not isinstance(target, str) or target in observados:
+-                raise ValidacaoBloqueada("destino de montagem inválido")
++                raise ValidacaoBloqueada("E07_PROTOCOLO")
+             observados.add(target)
+             source = MONTAGENS[nome].get(target)
+             if source in ("init", "script"):
+@@ -249,7 +263,7 @@
+         aprovado["montagens"] &= observados == set(MONTAGENS[nome])
+         deps = servico.get("depends_on", {})
+         if not isinstance(deps, dict):
+-            raise ValidacaoBloqueada("dependências inválidas")
++            raise ValidacaoBloqueada("E07_PROTOCOLO")
+         esperadas = {"app": {"postgres"}, "evolution": {"postgres", "redis"}, "n8n": {"postgres"},
+                      "backup": {"postgres"}, "app_demo": {"postgres_demo"}}.get(nome, set())
+         aprovado["dependencias"] &= set(deps) == esperadas
+--- a/tests/protecao/test_compose_lightsail.py
++++ b/tests/protecao/test_compose_lightsail.py
+@@ -228,7 +228,7 @@
+ 
+     def test_classificacao_fixa_sandbox_plugin_compose_e_indeterminado(self):
+         casos = [
+-            (b"sandbox-exec: sandbox_init: Operation not permitted PRIVADO", "E05_APLICACAO", 5),
++            (b"sandbox-exec: sandbox_init: Operation not permitted PRIVADO", "E05_INICIALIZACAO", 5),
+             (b"docker: 'compose' is not a docker command PRIVADO", "E03_PLUGIN", 3),
+             (b"docker: unknown command: docker compose PRIVADO", "E03_PLUGIN", 3),
+             (b"yaml: line 4: erro PRIVADO", "E06_COMPOSE", 6),
+@@ -331,7 +331,7 @@
+                 self.executar(codigo=1, stderr=b"sandbox-exec: sandbox_init: Operation not permitted")
+         r = erro.exception.relatorio()
+         self.assertEqual(r["erro"]["codigo"], "E08_LIMPEZA")
+-        self.assertEqual(r["erro"]["codigo_anterior"], "E05_APLICACAO")
++        self.assertEqual(r["erro"]["codigo_anterior"], "E05_INICIALIZACAO")
+         self.assertEqual(r["etapas"]["limpeza"], "reprovado")
+         self.assertNotIn("PRIVADO", json.dumps(r))
+ 
+--- a/tests/protecao/test_compatibilidade_sandbox.py
++++ b/tests/protecao/test_compatibilidade_sandbox.py
+@@ -18,11 +18,11 @@
+             b"sandbox-exec: failed to execute FICTICIO",
+         )
+         # Evidência da limitação, não prova da causa da execução real anterior.
+-        self.assertEqual({cl._classificar_recusa(m) for m in mensagens}, {"E05_APLICACAO"})
++        self.assertEqual([cl._classificar_recusa(m) for m in mensagens], ["E05_INICIALIZACAO", "E05_PERFIL", "E06_FILHO"])
+ 
+     def test_palavra_error_em_outra_linha_pode_produzir_falso_positivo(self):
+         mensagem = b"sandbox-exec: informacao neutra\noutro componente: error FICTICIO"
+-        self.assertEqual(cl._classificar_recusa(mensagem), "E05_APLICACAO")
++        self.assertEqual(cl._classificar_recusa(mensagem), "E06_INDETERMINADO")
+ 
+     def test_permissao_sem_identificacao_do_componente_permanece_indeterminada(self):
+         self.assertEqual(cl._classificar_recusa(b"Operation not permitted FICTICIO"), "E06_INDETERMINADO")

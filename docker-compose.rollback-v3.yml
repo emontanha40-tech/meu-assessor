@@ -1,0 +1,30 @@
+# ROLLBACK da unidade v3 (MA-UNIFICADO-09, 13/11/2026). PREPARADO, NÃO EXECUTADO, NÃO HOMOLOGADO.
+# Só vale quando chamado explicitamente, em janela autorizada:
+#   docker compose -f docker-compose.yml -f docker-compose.rollback-v3.yml up -d --no-deps app
+# Mesma imagem (etiqueta rollback-20261105 = sha256:338ff90d…), sem build e sem baixar nada. Monta, só para leitura, o rollback v3
+# (175 arquivos, MANIFESTO.rollback-v3.json): cea874f + correção TOTP, SEM a rota unificada e a conversa por sessão.
+# Materializado por `ma.py --ambiente testes unidade-v3 rollback` e copiado para ~/meu-assessor-rollback/rollback-v3.
+# MANTÉM a correção TOTP. O rollback legado (docker-compose.rollback.yml, cea874f congelado, 172 arquivos) permanece como estava
+# e REINTRODUZ o consumo TOTP antigo: usá-lo é uma decisão consciente do pastor.
+# --no-deps é obrigatório: sem ele, postgres e backup seriam recriados (a pasta do projeto mudou de lugar).
+services:
+  app:
+    image: meu-assessor-app:rollback-20261105
+    build: !reset null
+    pull_policy: never
+    # MA-UNIFICADO-11: mesmo requisito do override v3 (pastas VAZIAS app/dados e app/credenciais no pacote) e mesma recusa de
+    # criar origens vazias (create_host_path: false). A falha de 13/11 ocorreu aqui também. Conferir com scripts/validar-montagens-v3.py.
+    volumes: !override
+      - type: bind
+        source: ${HOME}/meu-assessor-rollback/rollback-v3/app
+        target: /app
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./app/dados
+        target: /app/dados
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./app/credenciais
+        target: /app/credenciais
+        bind: {create_host_path: false}

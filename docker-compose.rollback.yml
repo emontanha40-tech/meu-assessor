@@ -1,0 +1,15 @@
+# ROLLBACK do app (missão MA-UNIFICADO-02, 13/11/2026). INATIVO no dia a dia: só vale quando chamado explicitamente:
+#   docker compose -f docker-compose.yml -f docker-compose.rollback.yml up -d --no-deps app
+# Volta à imagem que rodava antes da atualização (sha256:338ff90dd13b…, etiqueta rollback-20261105, cópia em
+# ~/meu-assessor-rollback/imagem-338ff90d.tar) com o código CONGELADO do commit cea874f (HEAD quando o app subiu em 05/11),
+# conferido arquivo por arquivo (~/meu-assessor-rollback/manifesto-cea874f.txt). Sem build e sem baixar nada.
+# --no-deps é obrigatório: sem ele, postgres e backup seriam recriados (a pasta do projeto mudou de lugar).
+services:
+  app:
+    image: meu-assessor-app:rollback-20261105
+    build: !reset null
+    pull_policy: never
+    volumes: !override
+      - ${HOME}/meu-assessor-rollback/cea874f/app:/app:ro
+      - ./app/dados:/app/dados
+      - ./app/credenciais:/app/credenciais

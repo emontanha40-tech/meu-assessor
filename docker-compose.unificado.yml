@@ -1,0 +1,16 @@
+# IMPLANTAÇÃO MÍNIMA do Meu Assessor unificado (missão MA-UNIFICADO-04, 13/11/2026). INATIVO até o pastor executar:
+#   docker compose -f docker-compose.yml -f docker-compose.unificado.yml up -d --no-deps app
+# Usa a MESMA imagem que roda hoje (sha256:338ff90dd13b…; a etiqueta rollback-20261105 aponta para ela) — sem build, sem trocar o
+# Python — e monta, só para leitura, a unidade mínima: commit cea874f + implantacao/unificado-min/unidade-minima.patch
+# (montada e conferida por scripts/montar-unidade-minima.py). Não publica o branch dev/python-3.14.10.
+# --no-deps é obrigatório: sem ele, postgres e backup seriam recriados (a pasta do projeto mudou de lugar).
+# Voltar: docker compose -f docker-compose.yml -f docker-compose.rollback.yml up -d --no-deps app
+services:
+  app:
+    image: meu-assessor-app:rollback-20261105
+    build: !reset null
+    pull_policy: never
+    volumes: !override
+      - ${HOME}/meu-assessor-implantacao/unificado-min/app:/app:ro
+      - ./app/dados:/app/dados
+      - ./app/credenciais:/app/credenciais

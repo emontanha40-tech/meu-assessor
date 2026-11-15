@@ -1,0 +1,435 @@
+diff -ruN a/app/assessor/agentes/coordenador.py b/app/assessor/agentes/coordenador.py
+--- a/app/assessor/agentes/coordenador.py
++++ b/app/assessor/agentes/coordenador.py
+@@ -346,9 +346,11 @@
+     return None
+ 
+ 
+-def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Resultado:
++def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "", somente_leitura: bool = False) -> Resultado:
+     if isinstance(ctx, str):
+         ctx = Contexto(status=ctx)
++    if somente_leitura:  # canais sem ações (Assessor Voice, app): o MESMO coordenador, sem nada que altere dados
++        return _coordenar_leitura(texto, ia, ctx)
+     t = comandos.normalizar(texto)
+     # um PDF esperando o tipo vem antes dos atalhos: "itinerário" aqui é resposta, não consulta
+     if ctx.s is not None and (pdf := _resposta_tipo_pdf(texto, ctx)) is not None:
+@@ -401,6 +403,50 @@
+     if ctx.s is not None and (r := cerebro.responder(texto, ctx, legado=lambda t: _legado(t, ia, ctx))) is not None:
+         return r
+     return _legado(texto, ia, ctx)
++
++
++# ---------------- perfil SOMENTE LEITURA (Meu Assessor unificado, fase 1: Voice e app pela API /api/v1/assistente) -------------
++# Mesmos atalhos, agentes, ferramentas e cérebro do WhatsApp; fica de fora tudo o que altera dados ou envia algo:
++# enviar/pular/usar/mudar aniversários, validar/ignorar eventos, automações, ligar/desligar alertas, rotina, pausas,
++# PDF pendente, relatório em arquivo, confirmações pendentes ("sim" pela voz nunca confirma ação do WhatsApp) e a
++# ferramenta "acao" do cérebro. Sem cérebro disponível NÃO cai no caminho antigo (que mistura ações): diz que não há IA.
++ATALHOS_LEITURA = {"ajuda", "status", "conectar_agenda", "resumo", "agenda_anp", "calendario_eventos", "meu_itinerario",
++                   "aniversariantes_semana", "pausas_rotina", "estudos", "visitas_mes", "relatorio_mes", "custo_ia",
++                   "automacoes", "indicadores_oficiais"}
++ATALHOS_ALTERAM = {"rotina", "revisar_anp", "pausar_rotina"}
++MSG_SO_LEITURA = ("Por aqui eu só consulto: não altero, não envio e não confirmo nada. Para isso, peça pelo WhatsApp "
++                  "do Meu Assessor.")
++MSG_SEM_CEREBRO = ("Não consegui responder agora: a inteligência do Meu Assessor (a mesma do WhatsApp) não está "
++                   "disponível. Pode ser falta da chave da IA, o teto do mês ou uma falha da API. Não vou chutar.")
++
++
++def _coordenar_leitura(texto: str, ia: ProvedorIA | None, ctx: Contexto) -> Resultado:
++    t = comandos.normalizar(texto)
++    for nome, frases in ATALHOS.items():
++        if t in frases:
++            if nome in ATALHOS_LEITURA:
++                return _atalho(nome, ctx)
++            if nome in ATALHOS_ALTERAM:
++                return Resultado("somente_leitura", MSG_SO_LEITURA)
++            break  # "aniversariantes" prepara envio no WhatsApp: aqui a pergunta segue para o cérebro (só consulta)
++    if (r := _comando_manual(texto, ia, ctx.s)) is not None:
++        return r
++    if ctx.s is None:
++        return Resultado("indisponivel", MSG_SEM_CEREBRO)
++    sem_acento = comandos._sem_acento(t)
++    if (RE_ENVIAR.match(t) or RE_PULAR.match(t) or RE_USAR.match(t) or RE_VALIDAR.match(t) or RE_IGNORAR.match(t)
++            or RE_MUDAR.match(re.sub(r"^\s*(meu\s+)?assessor[\s,:!.-]*", "", texto, flags=re.IGNORECASE))
++            or RE_PAUSAR_AUTO.match(sem_acento) or RE_REEXECUTAR.match(sem_acento)
++            or RE_MUDAR_ALERTA.match(comandos.normalizar(texto).strip(" !."))):
++        return Resultado("somente_leitura", MSG_SO_LEITURA)
++    for consulta in (_comando_alertas, _comando_nomeacoes, itinerario.responder):
++        if (r := consulta(texto, ctx)) is not None:
++            return r
++    if (lideranca := liderancas.responder(ctx.s, texto)) is not None:
++        return Resultado("pastoral", lideranca, "membros")
++    if (r := cerebro.responder(texto, ctx, legado=None)) is not None:  # legado=None: sem a ferramenta de ações
++        return r
++    return Resultado("indisponivel", MSG_SEM_CEREBRO)
+ 
+ 
+ def _legado(texto: str, ia: ProvedorIA | None, ctx: Contexto) -> Resultado:
+diff -ruN a/app/assessor/api/conversas.py b/app/assessor/api/conversas.py
+--- a/app/assessor/api/conversas.py
++++ b/app/assessor/api/conversas.py
+@@ -0,0 +1,53 @@
++"""Conversa recente de cada SESSÃO do app/Voice com o Meu Assessor unificado (fase 1).
++
++O WhatsApp usa as mensagens do grupo como histórico; os outros canais usam esta memória curta, que:
++ - fica SÓ em memória (nada vai ao banco nem ao log) e é separada por sessão autenticada (`SessaoApp.id`);
++ - guarda no máximo as últimas trocas e vence sozinha;
++ - nunca guarda dado restrito (🔒): no lugar dele fica a marca "[dado restrito]";
++ - é apagada no logout e não passa de uma sessão para outra (um novo login começa do zero).
++"""
++from __future__ import annotations
++
++import threading
++import time
++
++MAX_TROCAS = 6
++VALIDADE_S = 30 * 60
++MAX_SESSOES = 200
++
++_lock = threading.Lock()
++_conversas: dict[int, dict] = {}
++
++
++def historico(sessao_id: int, agora: float | None = None) -> list[tuple[str, str]]:
++    """(quem, texto) da conversa DESTA sessão, mais antiga primeiro; vazio se venceu."""
++    agora = time.monotonic() if agora is None else agora
++    with _lock:
++        c = _conversas.get(sessao_id)
++        if c is None or agora - c["ts"] > VALIDADE_S:
++            _conversas.pop(sessao_id, None)
++            return []
++        return list(c["trocas"])
++
++
++def anotar(sessao_id: int, pergunta: str, resposta: str, restrito: bool, agora: float | None = None) -> None:
++    agora = time.monotonic() if agora is None else agora
++    with _lock:
++        c = _conversas.setdefault(sessao_id, {"ts": agora, "trocas": []})
++        c["ts"] = agora
++        # mesmos rótulos e limite do histórico do WhatsApp (processamento.historico_recente): o cérebro lê igual nos dois canais
++        c["trocas"] += [("Pastor", pergunta[:300]), ("Assessor", "[dado restrito]" if restrito else resposta.removeprefix("🤖").strip()[:300])]
++        del c["trocas"][:-2 * MAX_TROCAS]
++        if len(_conversas) > MAX_SESSOES:  # sessões antigas saem primeiro
++            for sid in sorted(_conversas, key=lambda k: _conversas[k]["ts"])[:len(_conversas) - MAX_SESSOES]:
++                _conversas.pop(sid, None)
++
++
++def encerrar(sessao_id: int) -> None:
++    with _lock:
++        _conversas.pop(sessao_id, None)
++
++
++def limpar() -> None:
++    with _lock:
++        _conversas.clear()
+diff -ruN a/app/assessor/api/rotas.py b/app/assessor/api/rotas.py
+--- a/app/assessor/api/rotas.py
++++ b/app/assessor/api/rotas.py
+@@ -120,6 +120,8 @@
+ @router.post("/sair")
+ def sair(resposta: Response, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+     acesso.encerrar(s, se)
++    from assessor.api import conversas
++    conversas.encerrar(se.id)  # a conversa com o assistente unificado acaba junto com a sessão
+     resposta.delete_cookie(COOKIE, path="/api")
+     return {"ok": True}
+ 
+@@ -242,16 +244,27 @@
+     return membros.dados_pessoa(s, nome, agora().date())
+ 
+ 
++def _sexo(texto: str) -> str:
++    """"masculino", "homens", "M" → "M" (como no cadastro): a MESMA regra do cérebro do WhatsApp. Antes a rota comparava o
++    texto cru e "masculino" dava zero (achado na equivalência WhatsApp × Voice, 13/11/2026). Valor que não é homem nem mulher
++    dá 422: nunca vira "sem filtro" (o total de membros passaria por resposta de homens ou mulheres)."""
++    from assessor.ia.ferramentas import _sexo as regra_do_cerebro
++    sexo = regra_do_cerebro(texto)
++    if (texto or "").strip() and not sexo:
++        raise HTTPException(422, "sexo inválido: use homens/masculino/M ou mulheres/feminino/F")
++    return sexo
++
++
+ @router.get("/membros/contagem")
+ def membros_contagem(igreja_id: int | None = None, classificacao: str = "", sexo: str = "",
+                      _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+-    return membros.dados_contar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, sexo)
++    return membros.dados_contar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, _sexo(sexo))
+ 
+ 
+ @router.get("/membros")
+ def membros_lista(igreja_id: int | None = None, classificacao: str = "", sexo: str = "",
+                   _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+-    return membros.dados_listar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, sexo)
++    return membros.dados_listar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, _sexo(sexo))
+ 
+ 
+ @router.get("/lideres")
+@@ -448,6 +461,45 @@
+                             "chave ANTHROPIC_API_KEY, a IA chegou ao teto do mês ou a API falhou. Tente de novo mais "
+                             "tarde.", "disponivel": False}
+     return {"resposta": r.resposta, "disponivel": True}
++
++
++# ---------------- Meu Assessor unificado (fase 1): o MESMO coordenador do WhatsApp, só leitura ----------------
++
++class PerguntaAssistente(BaseModel):
++    pergunta: str
++    canal: str = "voz"  # voz | app: só muda a origem anotada; a regra é a mesma
++
++
++@router.post("/assistente")
++def assistente_perguntar(p: PerguntaAssistente, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco),
++                         agenda_factory=Depends(obter_agenda_factory)) -> dict:
++    """Uma pergunta ao Meu Assessor pelo app ou pelo Voice: passa pelo `coordenar` do WhatsApp (atalhos, agentes,
++    ferramentas e cérebro), no perfil SOMENTE LEITURA. Dado restrito (🔒) só com o código confirmado nos últimos 10
++    minutos (mesma regra das rotas restritas). A conversa recente é desta sessão, só em memória, sem dado restrito.
++    Resposta estruturada: o canal adapta para texto ou voz. Sem IA disponível, `disponivel` vem falso (sem chute)."""
++    from assessor.agentes.coordenador import coordenar
++    from assessor.api import conversas
++    from assessor.main import obter_ia
++    from assessor.processamento import status_sistema
++    pergunta = " ".join(p.pergunta.split())[:2000]
++    if len(pergunta) < 2:
++        raise HTTPException(422, "escreva a pergunta")
++    canal = "voz" if p.canal not in ("voz", "app") else p.canal
++    momento = agora()
++    liberado = acesso.confirmado_recentemente(se, momento)
++    ia = obter_ia()
++    api = agenda_factory(s)
++    ctx = Contexto(s=s, agenda=api, agora=momento, status=status_sistema(s, ia, api is not None), ia=ia,
++                   origem="audio" if canal == "voz" else "texto", historico=conversas.historico(se.id),
++                   permitir_restritas=liberado)
++    r = coordenar(pergunta, ia, ctx, somente_leitura=True)
++    if r.restrito:
++        auditoria.registrar(s, "app.assistente.restrito", "", f"consulta restrita pelo assistente ({canal})", canal="app",
++                            usuario=s.get(UsuarioApp, se.usuario_id).nome)
++    conversas.anotar(se.id, pergunta, r.resposta, r.restrito)
++    return {"resposta": r.resposta, "intencao": r.intencao, "agente": r.agente, "restrito": r.restrito,
++            "disponivel": r.intencao != "indisponivel", "somente_leitura": True, "restrito_liberado": liberado,
++            "origem": "coordenador do Meu Assessor (o mesmo do WhatsApp)", "canal": canal}
+ 
+ 
+ @router.get("/alertas")
+diff -ruN a/app/tests/test_api.py b/app/tests/test_api.py
+--- a/app/tests/test_api.py
++++ b/app/tests/test_api.py
+@@ -190,7 +190,7 @@
+     # /secretario é POST só para a pergunta ir no corpo; não altera dados (só registra o custo da IA)
+     # /secretario, /planejador e /fidelidade/pessoa são POST só para o texto (pergunta, nome) ir no corpo, fora do
+     # endereço e dos registros do servidor; não alteram dados (o planejador só propõe: sem a ferramenta de ações)
+-    assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
++    assert sorted(escrita) == [("/api/v1/assistente", "POST"), ("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
+                                ("/api/v1/fidelidade/pessoa", "POST"), ("/api/v1/planejador", "POST"),
+                                ("/api/v1/sair", "POST"), ("/api/v1/secretario", "POST")]
+ 
+diff -ruN a/app/tests/test_assistente_unificado.py b/app/tests/test_assistente_unificado.py
+--- a/app/tests/test_assistente_unificado.py
++++ b/app/tests/test_assistente_unificado.py
+@@ -0,0 +1,206 @@
++"""Meu Assessor unificado, fase 1: POST /api/v1/assistente usa o MESMO coordenador do WhatsApp, só leitura.
++
++Cérebro simulado (sem gastar nada, sem sair do PC) e banco em memória. Prova: mesma resposta que o WhatsApp para o mesmo
++roteiro do cérebro, sem a ferramenta de ações, dado restrito só com o código recente, conversa isolada por sessão e
++apagada no logout, comandos que alteram dados recusados e nenhuma volta ao caminho antigo sem IA."""
++from datetime import timedelta
++
++import pytest
++
++from assessor.agentes import coordenador
++from assessor.agentes.base import Contexto
++from assessor.api import conversas
++from assessor.config import get_settings
++from assessor.ia import cerebro
++from assessor.models import LogAuditoria, SessaoApp
++from tests.test_api import chave, cliente, entrar, fabrica, segredo  # noqa: F401 (fixtures da API)
++from tests.test_cerebro import ClienteFalso, ferramenta, resp, texto
++
++
++@pytest.fixture
++def ia(monkeypatch, tmp_path, chave):  # noqa: F811
++    monkeypatch.setenv("DADOS_DIR", str(tmp_path))
++    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-teste")
++    monkeypatch.setenv("TETO_IA_USD_MES", "20")
++    get_settings.cache_clear()
++    conversas.limpar()
++    yield
++    cerebro.fabrica_cliente = None
++    conversas.limpar()
++    get_settings.cache_clear()
++
++
++def roteiro():
++    """O mesmo "raciocínio" para os dois canais: consulta contar_membros e responde com o número da ferramenta."""
++    return ClienteFalso([resp([ferramenta("contar_membros", {"igreja": "Sertaneja"})], "tool_use"),
++                         resp([texto("Sertaneja tem 1 membro.")])])
++
++
++def nomes_ferramentas(cli):
++    return {t["name"] for t in cli.pedidos[0]["tools"]}
++
++
++def perguntar(cliente, pergunta, **extra):  # noqa: F811
++    return cliente.post("/api/v1/assistente", json={"pergunta": pergunta, **extra})
++
++
++def test_exige_sessao_e_pergunta(cliente, segredo, ia):  # noqa: F811
++    assert perguntar(cliente, "quantos membros tem Sertaneja?").status_code == 401
++    assert entrar(cliente, segredo).status_code == 200
++    assert perguntar(cliente, "a").status_code == 422
++
++
++def test_mesma_resposta_que_o_whatsapp_e_sem_a_ferramenta_de_acoes(cliente, segredo, fabrica, ia):  # noqa: F811
++    entrar(cliente, segredo)
++    voz = roteiro()
++    cerebro.fabrica_cliente = lambda chave: voz
++    r = perguntar(cliente, "quantos membros tem Sertaneja?").json()
++    zap = roteiro()
++    cerebro.fabrica_cliente = lambda chave: zap
++    with fabrica() as s:
++        w = coordenador.coordenar("quantos membros tem Sertaneja?", None, Contexto(s=s, permitir_restritas=True))
++    assert r["resposta"] == w.resposta == "Sertaneja tem 1 membro."
++    assert r["disponivel"] and r["somente_leitura"] and r["intencao"] == "ia"
++    # a mesma ferramenta, com o mesmo resultado, voltou ao cérebro nos dois canais
++    assert voz.pedidos[1]["messages"][-1]["content"][0]["content"] == zap.pedidos[1]["messages"][-1]["content"][0]["content"]
++    assert "acao" in nomes_ferramentas(zap) and "acao" not in nomes_ferramentas(voz)
++
++
++def test_dado_restrito_so_com_o_codigo_recente(cliente, segredo, fabrica, ia):  # noqa: F811
++    entrar(cliente, segredo)
++    cli = ClienteFalso([resp([texto("ok")])])
++    cerebro.fabrica_cliente = lambda chave: cli
++    assert perguntar(cliente, "fidelidade da Ana").json()["restrito_liberado"] is True
++    assert "fidelidade_pessoa" in nomes_ferramentas(cli)
++    with fabrica() as s:
++        for se in s.query(SessaoApp).all():
++            se.confirmado_em = se.confirmado_em - timedelta(minutes=11)
++        s.commit()
++    cli2 = ClienteFalso([resp([texto("ok")])])
++    cerebro.fabrica_cliente = lambda chave: cli2
++    r = perguntar(cliente, "fidelidade da Ana").json()
++    assert r["restrito_liberado"] is False
++    assert "fidelidade_pessoa" not in nomes_ferramentas(cli2) and "escola_sabatina_pessoa" not in nomes_ferramentas(cli2)
++
++
++def test_resposta_restrita_fica_fora_da_conversa_e_vai_para_a_auditoria(cliente, segredo, fabrica, ia):  # noqa: F811
++    entrar(cliente, segredo)
++    cerebro.fabrica_cliente = lambda chave: ClienteFalso([
++        resp([ferramenta("fidelidade_pessoa", {"nome": "Ana"})], "tool_use"), resp([texto("Entreguei.")])])
++    r = perguntar(cliente, "fidelidade da Ana").json()
++    assert r["restrito"] is True
++    sid = max(conversas._conversas)
++    assert conversas.historico(sid)[-1] == ("Assessor", "[dado restrito]")
++    with fabrica() as s:
++        assert s.query(LogAuditoria).filter(LogAuditoria.acao == "app.assistente.restrito").count() == 1
++
++
++def test_conversa_por_sessao_e_apagada_no_logout(cliente, segredo, ia):  # noqa: F811
++    entrar(cliente, segredo)
++    cerebro.fabrica_cliente = lambda chave: ClienteFalso([resp([texto("Sertaneja tem 1 membro.")])])
++    perguntar(cliente, "quantos membros tem Sertaneja?")
++    cli = ClienteFalso([resp([texto("Uraí não está cadastrada.")])])
++    cerebro.fabrica_cliente = lambda chave: cli
++    perguntar(cliente, "e em Uraí?")
++    pedido = cli.pedidos[0]["messages"][0]["content"]
++    assert "Pastor: quantos membros tem Sertaneja?" in pedido and "Sertaneja tem 1 membro." in pedido
++    assert cliente.post("/api/v1/sair").status_code == 200
++    assert conversas._conversas == {}
++    entrar(cliente, segredo, deslocamento=1)
++    cli3 = ClienteFalso([resp([texto("De qual assunto?")])])
++    cerebro.fabrica_cliente = lambda chave: cli3
++    perguntar(cliente, "e em Uraí?")
++    assert "Sertaneja" not in cli3.pedidos[0]["messages"][0]["content"]          # novo login começa do zero
++
++
++def test_conversas_de_sessoes_diferentes_nao_se_misturam():
++    conversas.limpar()
++    conversas.anotar(1, "membros de Sertaneja", "120", False, agora=0)
++    assert conversas.historico(2, agora=1) == []
++    assert conversas.historico(1, agora=conversas.VALIDADE_S + 10) == []           # vence sozinha
++
++
++@pytest.mark.parametrize("pedido", ["desligar alerta de queda", "pausar rotina", "rotina", "sim", "validar 1",
++                                    "pausar automação de alertas"])
++def test_comandos_que_alteram_dados_sao_recusados(cliente, segredo, fabrica, ia, pedido):  # noqa: F811
++    from datetime import datetime
++
++    from assessor import confirmacoes
++    from assessor.agentes.base import FUSO
++    from assessor.models import Preferencia
++    entrar(cliente, segredo)
++    with fabrica() as s:
++        confirmacoes.criar(s, "criar_rotina", {}, datetime.now(FUSO), minutos=60)
++        antes = sorted((p.chave, p.valor) for p in s.query(Preferencia).all())
++    cli = ClienteFalso([resp([texto("Só consulto por aqui.")])])
++    cerebro.fabrica_cliente = lambda chave: cli
++    r = perguntar(cliente, pedido).json()
++    assert r["intencao"] in ("somente_leitura", "ia"), r
++    if cli.pedidos:
++        assert "acao" not in nomes_ferramentas(cli)                                # o cérebro nunca recebe a ferramenta de ações
++    with fabrica() as s:
++        assert confirmacoes.pendente(s, datetime.now(FUSO)) is not None           # o "sim" pela voz não confirmou nada
++        assert sorted((p.chave, p.valor) for p in s.query(Preferencia).all()) == antes   # alertas, rotina e pausas intactos
++
++
++def test_sem_ia_nao_chuta_nem_cai_no_caminho_antigo(cliente, segredo, ia, monkeypatch):  # noqa: F811
++    entrar(cliente, segredo)
++    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
++    get_settings.cache_clear()
++    monkeypatch.setattr(coordenador, "_legado", lambda *a, **k: pytest.fail("o caminho antigo mistura ações"))
++    r = perguntar(cliente, "quantos membros tem Sertaneja?").json()
++    assert r["disponivel"] is False and "Não vou chutar" in r["resposta"]
++
++
++def test_atalhos_de_consulta_respondem_igual_ao_whatsapp(cliente, segredo, fabrica, ia):  # noqa: F811
++    entrar(cliente, segredo)
++    r = perguntar(cliente, "ajuda").json()
++    assert r["resposta"] == coordenador.AJUDA and r["disponivel"]
++
++
++def test_whatsapp_continua_igual_sem_o_perfil_de_leitura(fabrica, ia):  # noqa: F811
++    cli = roteiro()
++    cerebro.fabrica_cliente = lambda chave: cli
++    with fabrica() as s:
++        r = coordenador.coordenar("quantos membros tem Sertaneja?", None, Contexto(s=s, permitir_restritas=True))
++    assert r.resposta == "Sertaneja tem 1 membro." and "acao" in nomes_ferramentas(cli)
++
++
++def test_filtro_de_sexo_da_api_segue_a_regra_do_cerebro(cliente, segredo, fabrica):  # noqa: F811
++    """Correção 2 aprovada pelo pastor (13/11/2026): a API contava 0 para "masculino" porque o cadastro guarda "M"."""
++    from assessor.models import Igreja, Membro
++    with fabrica() as s:
++        sert = s.query(Igreja).first()
++        urai = Igreja(nome="Uraí")
++        s.add(urai)
++        s.flush()
++        s.add_all([Membro(nome=f"Homem Fictício {i}", igreja_id=sert.id, classificacao="1. Frequente", sexo="M") for i in range(3)]
++                  + [Membro(nome=f"Mulher Fictícia {i}", igreja_id=sert.id, classificacao="5. A resgatar", sexo="F") for i in range(2)]
++                  + [Membro(nome="Homem Fictício de Uraí", igreja_id=urai.id, classificacao="1. Frequente", sexo="M"),
++                     Membro(nome="Sem Informação Fictícia", igreja_id=urai.id, classificacao="1. Frequente", sexo="")])
++        s.commit()
++        conta = {(ig, sx): s.query(Membro).filter(Membro.igreja_id == ig, Membro.sexo == sx).count()
++                 for ig in (sert.id, urai.id) for sx in ("M", "F", "")}
++        ids = (sert.id, urai.id)
++    assert cliente.get("/api/v1/membros/contagem?sexo=masculino").status_code == 401          # sem login, nada
++    entrar(cliente, segredo)
++
++    def total(q: str) -> int:
++        r = cliente.get("/api/v1/membros/contagem" + q)
++        assert r.status_code == 200, (q, r.status_code)
++        return r.json()["total"]
++    homens = sum(conta[(i, "M")] for i in ids)
++    mulheres = sum(conta[(i, "F")] for i in ids)
++    for valor, esperado in (("masculino", homens), ("homens", homens), ("M", homens), ("m", homens), ("Masculino", homens),
++                            ("feminino", mulheres), ("mulheres", mulheres), ("F", mulheres), ("Mulheres", mulheres)):
++        assert total(f"?sexo={valor}") == esperado, valor
++    for ig in ids:                                                                            # por igreja
++        h, m, sem = conta[(ig, "M")], conta[(ig, "F")], conta[(ig, "")]
++        assert total(f"?igreja_id={ig}&sexo=homens") == h and total(f"?igreja_id={ig}&sexo=mulheres") == m
++        assert total(f"?igreja_id={ig}") == h + m + sem                                       # nada some nem é inventado
++    assert total("?sexo=homens&classificacao=1. Frequente") == 4                              # filtro combinado
++    assert total("") == homens + mulheres + sum(conta[(i, "")] for i in ids)                  # total sem filtro intacto
++    assert len(cliente.get("/api/v1/membros?sexo=masculino").json()["pessoas"]) == homens
++    for invalido in ("xyz", "outro", "2"):                                                    # nunca vira "sem filtro"
++        assert cliente.get(f"/api/v1/membros/contagem?sexo={invalido}").status_code == 422, invalido
++        assert cliente.get(f"/api/v1/membros?sexo={invalido}").status_code == 422, invalido
+\ No newline at end of file

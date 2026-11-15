@@ -1,0 +1,24 @@
+# Atualização 07/11/2026: app/.dockerignore já existe e tem exclusões mais abrangentes.
+# NÃO substituir pelo modelo abaixo; preservar a configuração existente.
+# Aplicar como app/.dockerignore após revisão.
+# Impede incluir dados privados na imagem Docker.
+.env
+.env.*
+**/.env
+**/.env.*
+dados/
+credenciais/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.venv/
+.git/
+*.sqlite
+*.sqlite3
+*.db
+*.sql
+*.sql.gz
+*.pem
+*.key
+*.p12
+*.pfx

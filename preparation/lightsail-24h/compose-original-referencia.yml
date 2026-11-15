@@ -1,0 +1,174 @@
+name: meu-assessor
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: assessor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: evolution
+      TZ: America/Sao_Paulo
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U assessor -d evolution"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.7
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8080:8080"  # só este computador (a rede local não alcança)
+    environment:
+      SERVER_URL: http://localhost:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://assessor:${POSTGRES_PASSWORD}@postgres:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: evolution
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      DATABASE_SAVE_DATA_CONTACTS: "true"
+      DATABASE_SAVE_DATA_CHATS: "true"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_LOCAL_ENABLED: "false"
+      LANGUAGE: pt-BR
+    volumes:
+      - evolution_instances:/evolution/instances
+
+  # Ligado por decisão do pastor (25/10/2026), para automações futuras; o assessor não depende dele hoje.
+  # A chave de criptografia fica nos dados do próprio n8n (volume n8n_data): não definir N8N_ENCRYPTION_KEY
+  # com outro valor, ou as credenciais já salvas no n8n deixam de abrir.
+  n8n:
+    image: n8nio/n8n:1.88.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5678:5678"  # só este computador
+    environment:
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: postgres
+      DB_POSTGRESDB_PORT: 5432
+      DB_POSTGRESDB_DATABASE: n8n
+      DB_POSTGRESDB_USER: assessor
+      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:5678/
+      GENERIC_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+  app:
+    build: ./app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"  # só este computador; a Evolution chega pela rede interna do Docker
+    environment:
+      DATABASE_URL: postgresql+psycopg://assessor:${POSTGRES_PASSWORD}@postgres:5432/assessor
+      EVOLUTION_URL: http://evolution:8080
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY}
+      EVOLUTION_INSTANCIA: meu-assessor
+      GRUPO_ID: ${GRUPO_ID}
+      WEBHOOK_TOKEN: ${WEBHOOK_TOKEN}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}  # cérebro novo (Claude); vazio = segue com a OpenAI
+      CLAUDE_MODELO: ${CLAUDE_MODELO:-claude-opus-5-5}
+      TETO_IA_USD_MES: ${TETO_IA_USD_MES:-25}
+      DOLAR_BRL: ${DOLAR_BRL:-0}  # opcional: mostra o custo da IA também em reais
+      SECRET_KEY: ${SECRET_KEY}
+      RESUMO_DIARIO_HORA: ${RESUMO_DIARIO_HORA:-06:30}
+      PASTOR_NOME: ${PASTOR_NOME:-}
+      DISTRITO_NOME: ${DISTRITO_NOME:-Cornélio Procópio}  # identidade do distrito: mudou, muda aqui
+      ASSOCIACAO_NOME: ${ASSOCIACAO_NOME:-Associação Norte Paranaense}
+      ASSOCIACAO_SIGLA: ${ASSOCIACAO_SIGLA:-ANP}
+      CIDADE: ${CIDADE:-Cornélio Procópio}
+      ESTADO: ${ESTADO:-Paraná}
+      GOOGLE_PLANILHA_ID: ${GOOGLE_PLANILHA_ID:-}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./app:/app  # código editado no PC vale sem rebuild (reinicie); inclui app/dados (importações e cópias, fora do Git)
+
+  # Demonstração do Pastor One: mesma aplicação, banco SEPARADO (pastorone_demo) com dados fictícios.
+  # Sem agendador e sem WhatsApp (MODO_DEMO). Só liga quando pedido:
+  #   docker compose --profile demo up -d app_demo   →   http://127.0.0.1:8001/app/
+  app_demo:
+    build: ./app
+    profiles: ["demo"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8001:8000"  # só este computador
+    environment:
+      DATABASE_URL: postgresql+psycopg://assessor:${POSTGRES_PASSWORD}@postgres:5432/pastorone_demo
+      ORIGEM_ACESSO_URL: postgresql+psycopg://assessor:${POSTGRES_PASSWORD}@postgres:5432/assessor  # só para copiar o login
+      MODO_DEMO: "true"
+      SECRET_KEY: ${SECRET_KEY}
+      DADOS_DIR: /app/dados/demo
+      PASTOR_NOME: ${PASTOR_NOME:-}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./app:/app
+
+  # Cópia de segurança diária do banco do assessor em app/dados/backups (fora do Git).
+  # Confere a cada 10 minutos (o PC pode acordar tarde); faz uma cópia por dia e guarda 30 dias. Cópias manuais (outro nome) não são apagadas.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: America/Sao_Paulo
+    volumes:
+      - ./app/dados/backups:/backups
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        while true; do
+          f="/backups/assessor-$$(date +%Y-%m-%d).sql.gz"
+          if [ ! -s "$$f" ]; then
+            if pg_dump -h postgres -U assessor -d assessor --no-owner | gzip > "$$f.tmp" && [ -s "$$f.tmp" ]; then
+              mv "$$f.tmp" "$$f" && echo "cópia feita: $$f"
+            else
+              rm -f "$$f.tmp"; echo "ERRO: cópia do banco falhou"
+            fi
+          fi
+          find /backups -name 'assessor-20*.sql.gz' -mtime +30 -delete
+          sleep 600  # 10 min: quando o PC acorda, a cópia do dia sai logo
+        done
+
+volumes:
+  postgres_data:
+  redis_data:
+  evolution_instances:
+  n8n_data:

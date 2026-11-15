@@ -1,0 +1,56 @@
+diff -ruN a/app/assessor/pastoral/liderancas.py b/app/assessor/pastoral/liderancas.py
+--- a/app/assessor/pastoral/liderancas.py
++++ b/app/assessor/pastoral/liderancas.py
+@@ -162,7 +162,17 @@
+     apelido ("central")."""
+     frase = f" {normalizar(texto)} "
+     achadas: set[int] = set()
+-    for i in s.scalars(select(Igreja)):
++    igrejas = list(s.scalars(select(Igreja)))
++    # Nome COMPLETO citado vence a palavra solta: "Cornélio Procópio Central" não fica ambígua só porque outra igreja
++    # também tem "Cornélio" no nome (vale para qualquer lista de igrejas). Um nome contido em outro citado ("Central" dentro
++    # de "Cornélio Procópio Central") sai; duas igrejas distintas citadas por inteiro continuam ambíguas, como antes.
++    completas = [normalizar(i.nome) for i in igrejas if f" {normalizar(i.nome)} " in frase]
++    restantes = [n for n in completas if not any(n != o and f" {n} " in f" {o} " for o in completas)]
++    if len(restantes) == 1:
++        return next(i for i in igrejas if normalizar(i.nome) == restantes[0]), False
++    if len(restantes) > 1:
++        return None, True
++    for i in igrejas:
+         nome = normalizar(i.nome)
+         if f" {nome} " in frase or any(len(p) >= 6 and f" {p} " in frase for p in nome.split()):
+             achadas.add(i.id)
+diff -ruN a/app/tests/test_assistente_unificado.py b/app/tests/test_assistente_unificado.py
+--- a/app/tests/test_assistente_unificado.py
++++ b/app/tests/test_assistente_unificado.py
+@@ -166,6 +166,30 @@
+     assert r.resposta == "Sertaneja tem 1 membro." and "acao" in nomes_ferramentas(cli)
+ 
+ 
++def test_nome_completo_da_igreja_vence_a_palavra_em_comum():
++    """Correção encontrada na equivalência (13/11/2026): duas igrejas com uma palavra longa em comum ("Exemplo", "Cornélio")
++    deixavam o NOME COMPLETO ambíguo, no WhatsApp e no Voice. Vale para qualquer lista de igrejas."""
++    from sqlalchemy import create_engine
++    from sqlalchemy.orm import sessionmaker
++    from sqlalchemy.pool import StaticPool
++
++    from assessor.db import Base
++    from assessor.models import Igreja
++    from assessor.pastoral.liderancas import igreja_da_frase
++    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
++    Base.metadata.create_all(engine)
++    with sessionmaker(bind=engine)() as s:
++        s.add_all([Igreja(nome=n) for n in ("Exemplo Central", "Exemplo Jardim", "Cornélio Procópio Central",
++                                            "Cornélio Procópio Vila", "Central", "Sertaneja")])
++        s.commit()
++        nome = lambda frase: (igreja_da_frase(s, frase)[0] or Igreja(nome="?")).nome  # noqa: E731
++        assert nome("quantos membros tem Exemplo Central?") == "Exemplo Central"
++        assert nome("anciãos de Cornélio Procópio Central") == "Cornélio Procópio Central"   # "Central" está contido nele
++        assert nome("como está Sertaneja") == "Sertaneja"
++        assert igreja_da_frase(s, "membros de Exemplo") == (None, True)                       # palavra solta continua ambígua
++        assert igreja_da_frase(s, "compare Sertaneja e Exemplo Jardim") == (None, True)       # duas igrejas: ambíguo, como antes
++
++
+ def test_filtro_de_sexo_da_api_segue_a_regra_do_cerebro(cliente, segredo, fabrica):  # noqa: F811
+     """Correção 2 aprovada pelo pastor (13/11/2026): a API contava 0 para "masculino" porque o cadastro guarda "M"."""
+     from assessor.models import Igreja, Membro

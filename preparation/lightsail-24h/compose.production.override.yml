@@ -1,0 +1,40 @@
+# Complemento obrigatório de compose.production.yml desta pasta.
+# Usar SOMENTE depois de migrar volumes e configurar segredos.
+# Não executar automaticamente.
+
+services:
+  app:
+    restart: unless-stopped
+    # Comando, modo fechado e persistência definidos somente no base.
+    read_only: false
+    security_opt:
+      - no-new-privileges:true
+
+  postgres:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  redis:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  evolution:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  n8n:
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+
+  backup:
+    security_opt:
+      - no-new-privileges:true
+
+  app_demo:
+    profiles:
+      - demonstracao
+

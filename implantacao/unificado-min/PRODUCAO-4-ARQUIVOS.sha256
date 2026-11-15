@@ -1,0 +1,5 @@
+# Os 4 arquivos que a produção carregou em 05/11 13h56 (mtime anterior e hash igual ao visto dentro do container de produção em 13/11 18h24)
+3ea281d47e3e9285d41066aff0e249e369c1687a5f5548539adadc92bd885345  app/assessor/api/acesso.py  # modificado 05/11/2026 03:13:08
+28826ea519ff176c4f45e110cee0e88cab98e1a6fd97cbda08bf2ff30322890e  app/assessor/autorizacao.py  # modificado 05/11/2026 02:55:51
+471a9fce426d6ef63294a263ee6f2851f536e16243aaaa2cd4fe6a2b6513fab2  app/assessor/confirmacoes.py  # modificado 05/11/2026 03:13:08
+a18bdf6599e3aae14cd52e7e87001706ac2d74413c8e621365889e95c7d3e9ec  app/assessor/seguranca.py  # modificado 05/11/2026 03:13:08

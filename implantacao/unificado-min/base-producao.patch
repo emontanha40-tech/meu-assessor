@@ -1,0 +1,190 @@
+diff -ruN a/app/assessor/api/acesso.py b/app/assessor/api/acesso.py
+--- a/app/assessor/api/acesso.py
++++ b/app/assessor/api/acesso.py
+@@ -18,6 +18,7 @@
+ from sqlalchemy.orm import Session
+ 
+ from assessor.agentes.base import FUSO
++from assessor.autorizacao import AcessoNegado, ContextoAutorizado, Permissao, exigir_usuario
+ from assessor.models import SessaoApp, UsuarioApp
+ from assessor.seguranca import cifrar, decifrar
+ 
+@@ -138,13 +139,53 @@
+         return None
+     agora = agora or datetime.now(FUSO)
+     se = s.scalar(select(SessaoApp).where(SessaoApp.token_hash == _hash_token(token), SessaoApp.encerrada.is_(False)))
+-    if se is None or agora - _local(se.criada_em) > SESSAO_MAXIMA or agora - _local(se.ultimo_uso) > SESSAO_OCIOSA:
++    if se is None or agora - _local(se.criada_em) >= SESSAO_MAXIMA or agora - _local(se.ultimo_uso) >= SESSAO_OCIOSA:
+         return None
++    if contexto_da_sessao(s, se) is None:
++        return None
+     se.ultimo_uso = agora
+     s.commit()
+     return se
+ 
+ 
++def contexto_da_sessao(s: Session, se: SessaoApp) -> ContextoAutorizado | None:
++    """Emite identidade pelo vínculo persistido, sem confiar em IDs da requisição.
++
++    O tenant permanece ausente até existir vínculo persistido e homologado.
++    Reconsulta o estado do usuário, inclusive se ele já estiver no cache ORM.
++    Validade temporal e token são verificados por sessao() antes desta função.
++    """
++    u = s.scalar(select(UsuarioApp).where(UsuarioApp.id == se.usuario_id)
++                 .execution_options(populate_existing=True))
++    if se.encerrada or u is None or not u.ativo:
++        return None
++    return ContextoAutorizado(usuario_id=u.id, permissoes=frozenset({
++        Permissao.CONSULTAR_USUARIO, Permissao.ALTERAR_USUARIO}))
++
++
++def consultar_sessao_autorizada(s: Session, contexto: ContextoAutorizado | None,
++                               sessao_id: int) -> SessaoApp | None:
++    """Consulta filtrada por proprietário; recurso alheio e inexistente são indistintos."""
++    if not isinstance(contexto, ContextoAutorizado):
++        raise AcessoNegado("acesso não autorizado")
++    exigir_usuario(contexto, contexto.usuario_id)
++    return s.scalar(select(SessaoApp).where(SessaoApp.id == sessao_id,
++                                           SessaoApp.usuario_id == contexto.usuario_id))
++
++
++def encerrar_sessao_autorizada(s: Session, contexto: ContextoAutorizado | None,
++                              sessao_id: int) -> bool:
++    """Encerra somente sessão do ator; não grava nada se o recurso não pertence a ele."""
++    if not isinstance(contexto, ContextoAutorizado):
++        raise AcessoNegado("acesso não autorizado")
++    exigir_usuario(contexto, contexto.usuario_id, Permissao.ALTERAR_USUARIO)
++    se = consultar_sessao_autorizada(s, contexto, sessao_id)
++    if se is None:
++        return False
++    encerrar(s, se)
++    return True
++
++
+ def confirmado_recentemente(se: SessaoApp, agora: datetime | None = None) -> bool:
+     agora = agora or datetime.now(FUSO)
+     return se.confirmado_em is not None and agora - _local(se.confirmado_em) <= CONFIRMACAO_RESTRITO
+@@ -153,6 +194,8 @@
+ def confirmar(s: Session, se: SessaoApp, codigo: str, agora: datetime | None = None) -> bool:
+     """Reconfirma o código para liberar dado restrito por CONFIRMACAO_RESTRITO."""
+     agora = agora or datetime.now(FUSO)
++    if contexto_da_sessao(s, se) is None:
++        return False
+     u = s.get(UsuarioApp, se.usuario_id)
+     if not codigo_valido(u, codigo, agora):
+         s.commit()
+diff -ruN a/app/assessor/autorizacao.py b/app/assessor/autorizacao.py
+--- a/app/assessor/autorizacao.py
++++ b/app/assessor/autorizacao.py
+@@ -0,0 +1,59 @@
++"""Decisões explícitas de autorização, independentes de HTTP, IA e banco.
++
++Somente código confiável do servidor constrói o contexto após autenticar o ator.
++O esquema atual não possui tenants: contexto sem tenant nunca autoriza operações
++de tenant. Este módulo não filtra automaticamente consultas SQLAlchemy legadas.
++"""
++from dataclasses import dataclass
++from enum import Enum
++from uuid import UUID
++
++
++class AcessoNegado(PermissionError):
++    """Recusa genérica que não revela a existência ou o dono de um recurso."""
++
++
++class Permissao(Enum):
++    CONSULTAR_USUARIO = "consultar_usuario"
++    ALTERAR_USUARIO = "alterar_usuario"
++    CONSULTAR_TENANT = "consultar_tenant"
++    ALTERAR_TENANT = "alterar_tenant"
++
++
++@dataclass(frozen=True, slots=True)
++class ContextoAutorizado:
++    usuario_id: int
++    permissoes: frozenset[Permissao]
++    tenant_id: UUID | None = None
++
++    def __post_init__(self):
++        if type(self.usuario_id) is not int or self.usuario_id <= 0:
++            raise ValueError("identidade de usuário inválida")
++        if self.tenant_id is not None and not isinstance(self.tenant_id, UUID):
++            raise ValueError("identidade de tenant inválida")
++        # Não reter um conjunto mutável passado pelo chamador.
++        object.__setattr__(self, "permissoes", frozenset(self.permissoes))
++        if any(not isinstance(p, Permissao) for p in self.permissoes):
++            raise ValueError("permissão inválida")
++
++
++def _exigir(contexto: ContextoAutorizado | None, permissao: Permissao) -> ContextoAutorizado:
++    if not isinstance(contexto, ContextoAutorizado) or permissao not in contexto.permissoes:
++        raise AcessoNegado("acesso não autorizado")
++    return contexto
++
++
++def exigir_usuario(contexto: ContextoAutorizado | None, usuario_id: int,
++                   permissao: Permissao = Permissao.CONSULTAR_USUARIO) -> None:
++    ctx = _exigir(contexto, permissao)
++    if (permissao not in (Permissao.CONSULTAR_USUARIO, Permissao.ALTERAR_USUARIO)
++            or type(usuario_id) is not int or ctx.usuario_id != usuario_id):
++        raise AcessoNegado("acesso não autorizado")
++
++
++def exigir_tenant(contexto: ContextoAutorizado | None, tenant_id: UUID | None,
++                  permissao: Permissao = Permissao.CONSULTAR_TENANT) -> None:
++    ctx = _exigir(contexto, permissao)
++    if (permissao not in (Permissao.CONSULTAR_TENANT, Permissao.ALTERAR_TENANT)
++            or ctx.tenant_id is None or not isinstance(tenant_id, UUID) or ctx.tenant_id != tenant_id):
++        raise AcessoNegado("acesso não autorizado")
+diff -ruN a/app/assessor/confirmacoes.py b/app/assessor/confirmacoes.py
+--- a/app/assessor/confirmacoes.py
++++ b/app/assessor/confirmacoes.py
+@@ -2,7 +2,7 @@
+ import re
+ from datetime import UTC, datetime, timedelta
+ 
+-from sqlalchemy import select
++from sqlalchemy import select, update
+ from sqlalchemy.orm import Session
+ 
+ from assessor.models import ConfirmacaoPendente
+@@ -46,8 +46,26 @@
+                  .order_by(ConfirmacaoPendente.id.desc()))
+     if c is None:
+         return None
+-    if _utc(c.expira_em) < _utc(agora):
++    if _utc(c.expira_em) <= _utc(agora):
+         c.status = "expirada"
+         s.commit()
+         return None
+     return c
++
++
++def consumir(s: Session, confirmacao_id: int, agora: datetime, status: str = "confirmada") -> bool:
++    """Consome uma pendência uma vez por comparação atômica no banco.
++
++    Não garante retomada do efeito externo depois do commit; isso depende da outbox
++    futura. Não muda o escopo global atual da confirmação, ainda sem tenant/autor.
++    """
++    if status not in ("confirmada", "recusada"):
++        raise ValueError("estado de confirmação inválido")
++    instante = _utc(agora)
++    base = (ConfirmacaoPendente.id == confirmacao_id, ConfirmacaoPendente.status == "pendente")
++    s.execute(update(ConfirmacaoPendente).where(*base, ConfirmacaoPendente.expira_em <= instante)
++              .values(status="expirada").execution_options(synchronize_session="fetch"))
++    resultado = s.execute(update(ConfirmacaoPendente).where(*base, ConfirmacaoPendente.expira_em > instante)
++                          .values(status=status).execution_options(synchronize_session="fetch"))
++    s.commit()
++    return resultado.rowcount == 1
+diff -ruN a/app/assessor/seguranca.py b/app/assessor/seguranca.py
+--- a/app/assessor/seguranca.py
++++ b/app/assessor/seguranca.py
+@@ -17,3 +17,8 @@
+ 
+ def decifrar(token: str) -> str:
+     return _fernet().decrypt(token.encode()).decode()
++
++
++def descrever_falha(erro: Exception) -> str:
++    """Classifica sem copiar mensagem, URL, corpo HTTP, traceback ou dados do erro."""
++    return f"{type(erro).__name__}: falha operacional"

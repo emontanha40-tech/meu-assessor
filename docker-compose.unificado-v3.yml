@@ -1,0 +1,31 @@
+# IMPLANTAÇÃO da unidade v3 (MA-UNIFICADO-09, 13/11/2026). PREPARADO, NÃO EXECUTADO, NÃO HOMOLOGADO.
+# Só vale se o pastor chamar explicitamente, em janela autorizada, depois do checklist de docs/ma-unificado-09h-v3.md:
+#   docker compose -f docker-compose.yml -f docker-compose.unificado-v3.yml up -d --no-deps app
+# Mesma imagem de hoje (etiqueta rollback-20261105 = sha256:338ff90d…), sem build e sem baixar nada. Monta, só para leitura,
+# a unidade v3 (177 arquivos, MANIFESTO.v3.json): base cea874f + patches fixados + correção TOTP da MATRIX-GUARD-05.
+# Materializada por `ma.py --ambiente testes unidade-v3 montar` e copiada para ~/meu-assessor-implantacao/unificado-v3.
+# --no-deps é obrigatório: sem ele, postgres e backup seriam recriados (a pasta do projeto mudou de lugar).
+# Voltar: docker compose -f docker-compose.yml -f docker-compose.rollback-v3.yml up -d --no-deps app
+# O arquivo docker-compose.unificado.yml (unidade v2, 174 arquivos, SEM a correção TOTP) permanece como estava.
+services:
+  app:
+    image: meu-assessor-app:rollback-20261105
+    build: !reset null
+    pull_policy: never
+    # MA-UNIFICADO-11: o pacote precisa conter as pastas VAZIAS app/dados e app/credenciais (pontos de montagem; /app é somente
+    # leitura e o runc não consegue criá-los). create_host_path: false recusa subir se uma origem real faltar, em vez de criar
+    # uma pasta vazia que esconderia os dados. Conferir com scripts/validar-montagens-v3.py.
+    volumes: !override
+      - type: bind
+        source: ${HOME}/meu-assessor-implantacao/unificado-v3/app
+        target: /app
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./app/dados
+        target: /app/dados
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./app/credenciais
+        target: /app/credenciais
+        bind: {create_host_path: false}
