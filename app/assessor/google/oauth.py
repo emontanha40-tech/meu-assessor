@@ -3,6 +3,8 @@
 Escopos: calendar (calendários do assessor e eventos), spreadsheets (linha na planilha
 "Meu Assessor" a cada registro) e email (identificar a conta conectada).
 """
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import base64
 import hashlib
 import json
@@ -26,6 +28,7 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 
 def cliente() -> tuple[str, str]:
+    exigir_efeito(Efeito.OAUTH)
     caminho = Path(get_settings().google_client_file)
     if not caminho.exists():
         raise FileNotFoundError(f"Credencial OAuth não encontrada em {caminho}")
@@ -41,6 +44,7 @@ def novo_pkce() -> tuple[str, str]:
 
 
 def url_autorizacao(state: str, challenge: str) -> str:
+    exigir_efeito(Efeito.OAUTH)
     client_id, _ = cliente()
     return AUTH_URL + "?" + urlencode({
         "client_id": client_id,
@@ -56,6 +60,7 @@ def url_autorizacao(state: str, challenge: str) -> str:
 
 
 def trocar_codigo(codigo: str, verifier: str) -> dict:
+    exigir_efeito(Efeito.OAUTH)
     client_id, client_secret = cliente()
     r = httpx.post(TOKEN_URL, timeout=30, data={
         "code": codigo, "client_id": client_id, "client_secret": client_secret,
@@ -76,6 +81,7 @@ def _email_do_id_token(id_token: str) -> str:
 
 
 def salvar_tokens(s: Session, tokens: dict) -> CredencialGoogle:
+    exigir_efeito(Efeito.OAUTH)
     cred = s.scalar(select(CredencialGoogle)) or CredencialGoogle()
     if tokens.get("refresh_token"):
         cred.refresh_token_enc = cifrar(tokens["refresh_token"])
@@ -101,6 +107,7 @@ def tem_escopo(s: Session, escopo: str) -> bool:
 
 def access_token(s: Session) -> str:
     """Devolve um access token válido, renovando com o refresh token quando preciso."""
+    exigir_efeito(Efeito.OAUTH)
     cred = s.scalar(select(CredencialGoogle))
     if not cred or not cred.refresh_token_enc:
         raise RuntimeError("Google não conectado")

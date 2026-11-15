@@ -99,7 +99,9 @@ def responder(pergunta: str, ia=None, s=None) -> dict:
     if s is not None:
         from assessor.ia import custos
         dentro_do_teto = not cfg.teto_ia_usd_mes or custos.gasto_do_mes(s) < cfg.teto_ia_usd_mes
-    if cfg.anthropic_api_key and dentro_do_teto:
+    from assessor.politica_operacional import Efeito, efeito_permitido
+    # IA paga só com a política liberando a IA (como o cérebro do WhatsApp); sem isso, ficam só os trechos do Manual (grátis)
+    if cfg.anthropic_api_key and dentro_do_teto and efeito_permitido(Efeito.IA):
         try:
             resposta, trechos = _claude(pergunta, trechos, cfg, s)
             motor = cfg.claude_modelo

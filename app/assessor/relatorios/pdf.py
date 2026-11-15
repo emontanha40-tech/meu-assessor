@@ -439,3 +439,62 @@ def pdf_nomeacoes(d: dict) -> bytes:
         pdf.paragrafo(f"- {m['tema']}: {m['texto']} (p. {', '.join(map(str, m['paginas']))})", 9)
     pdf.paragrafo(f"Fora do ACMS (preencher na comissão): {d['fora_do_acms']}.", 8, CINZA)
     return bytes(pdf.output())
+
+
+def pdf_comissao_intencional(d: dict) -> bytes:
+    """Pauta da Comissão Intencional já preenchida com o que o assessor tem; o que falta e as ações propostas ficam
+    em branco para a comissão. Traz nomes (Novos na Fé): documento interno da comissão."""
+    ig = d["igreja"]
+    quando = "plano anual (todas as pautas)" if d["todas"] else f"pauta de {d['mes_nome']}"
+    pdf = _Pdf(f"Comissão Intencional — {ig['nome']}", f"{quando} · gerado em {datetime.now(FUSO):%d/%m/%Y}",
+               "Fonte: Comissão Intencional - Plano Anual (7Mount), ACMS, Minha ES, Power BI e fidelidade do ACMS "
+               "(só contagens). Documento interno da comissão: traz nomes dos Novos na Fé.")
+    pdf.alias_nb_pages()
+    pdf.add_page()
+    pdf.paragrafo(f"{d['com_dados']} de {d['total']} itens já preenchidos pelo assessor. Onde está \"falta\", a "
+                  "comissão levanta o dado; a coluna Fonte diz de onde veio cada número.", 9.5)
+    for p in d["pautas"]:
+        pdf.secao(f"{p['titulo']} - {p['verbo'].upper()}")
+        pdf.paragrafo(f"Propõe-se: {p['proposta']}", 9, CINZA)
+        if p["codigo"] == "roda_discipulado":
+            pdf.paragrafo(f"Trimestre: {p['trimestre']}", 9)
+            pdf.tabela(["Índice"] + [mes_extenso(m) for m in p["meses"]] + ["Fonte"],
+                       [[r["nome"]] + [_pct(v["valor"]) + (f" ({v['pessoas']})" if v.get("pessoas") is not None else "")
+                                       if v["valor"] is not None else "falta" for v in r["meses"]] + [r["fonte"][:24]]
+                        for r in p["roda"]], [32, 34, 34, 34, 48])
+            extras = [i for i in p["itens"] if i["rotulo"].startswith("Escola Sabatina")]
+            if extras:
+                pdf.paragrafo("; ".join(f"{i['rotulo']}: {i['valor']} ({i['fonte']})" for i in extras), 9)
+        else:
+            cab = "Emitido em " + _dt(p["emitido_em"]) if p.get("emitido_em") else "Item"
+            linhas, abaixo = [], []
+            for i in p["itens"]:
+                valor = str(i["valor"]) if i["tem"] else "falta"
+                if len(valor) > 18:  # texto longo não cabe na coluna: vai inteiro logo abaixo da tabela
+                    abaixo.append(f"{i['rotulo']}: {valor}")
+                    valor = "ver abaixo"
+                fonte = i["fonte"] + (f" · {i['detalhe']}" if i["detalhe"] else "")
+                if len(fonte) > 46:
+                    fonte = i["fonte"][:46]
+                    if i["detalhe"]:
+                        abaixo.append(f"{i['rotulo']}: {i['detalhe']}")
+                linhas.append([i["rotulo"][:52], valor, fonte])
+            pdf.tabela([cab, "Qtde / valor", "Fonte"], linhas, [78, 28, 76], texto=True)
+            for x in abaixo:
+                pdf.paragrafo(f"- {x}", 8.5)
+        if p.get("lista"):
+            pdf.tabela(["Novo na fé", "Batismo", "Classificação", "Na ES (mês)", "Cargo"],
+                       [[x["nome"][:40], _dt(x["batismo"]), x["classificacao"][:18],
+                         "-" if x["presenca_es"] is None else f"{x['presenca_es']}%", "sim" if x["com_cargo"] else ""]
+                        for x in p["lista"]], [70, 24, 34, 26, 28], texto=True)
+        if p.get("nota"):
+            pdf.paragrafo(p["nota"], 8, CINZA)
+        if p.get("analise"):  # leitura dos números DESTA igreja (sugestões, não decisões)
+            pdf.paragrafo(f"Base de análise - {ig['nome']}:", 9.5)
+            for x in p["analise"]:
+                pdf.paragrafo("- " + x.replace("💡 ", "Sugestão: "), 9)
+        for campo in p["campos_comissao"]:
+            pdf.paragrafo(f"{campo}:", 9.5)
+            for letra in ("a", "b", "c") if campo.startswith("Ações") else ("",):
+                pdf.paragrafo(f"{letra + ') ' if letra else ''}" + "_" * 86, 9.5, CINZA)
+    return bytes(pdf.output())

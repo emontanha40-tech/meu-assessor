@@ -7,17 +7,19 @@
 - As portas só atendem este computador (127.0.0.1, ver docker-compose.yml).
 """
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor import alertas, auditoria, automacoes
 from assessor.agentes import acompanhamento, agenda, membros, registro
 from assessor.agentes.base import FUSO, Contexto
 from assessor.api import acesso
+from assessor.autorizacao import ContextoAutorizado
 from assessor.config import get_settings
 from assessor.ia import custos
 from assessor.indicadores import leituras, lembrete, painel
@@ -53,12 +55,36 @@ def agora() -> datetime:
     return datetime.now(FUSO)
 
 
-def sessao_valida(request: Request, s: Session = Depends(banco)) -> SessaoApp:
+@dataclass(frozen=True)
+class IdentidadeAutenticada:
+    sessao: SessaoApp
+    contexto: ContextoAutorizado
+
+
+def identidade_autenticada(request: Request, s: Session = Depends(banco)) -> IdentidadeAutenticada:
     token = request.cookies.get(COOKIE) or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
     se = acesso.sessao(s, token, agora())
     if se is None:
         raise HTTPException(401, "entre no aplicativo de novo")
-    return se
+    contexto = acesso.contexto_da_sessao(s, se)
+    if contexto is None:
+        raise HTTPException(401, "entre no aplicativo de novo")
+    return IdentidadeAutenticada(se, contexto)
+
+
+def contexto_autorizado(identidade: IdentidadeAutenticada = Depends(identidade_autenticada)) -> ContextoAutorizado:
+    """Dependência inicial para operações com propriedade explícita, sem tenant inventado."""
+    return identidade.contexto
+
+
+def sessao_valida(identidade: IdentidadeAutenticada = Depends(identidade_autenticada),
+                  s: Session = Depends(banco)) -> SessaoApp:
+    # As consultas pastorais legadas ainda são globais. Recusar ambiguidade em vez
+    # de escolher o primeiro usuário ou sugerir que já existe isolamento por tenant.
+    ativos = s.scalar(select(func.count()).select_from(UsuarioApp).where(UsuarioApp.ativo))
+    if ativos != 1:
+        raise HTTPException(403, "acesso individual indisponível: configuração de usuários precisa de revisão")
+    return identidade.sessao
 
 
 def restrito(acao: str):
@@ -118,8 +144,12 @@ def confirmar(dados: Codigo, se: SessaoApp = Depends(sessao_valida), s: Session 
 
 
 @router.post("/sair")
-def sair(resposta: Response, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
-    acesso.encerrar(s, se)
+def sair(resposta: Response, contexto: ContextoAutorizado = Depends(contexto_autorizado),
+         identidade: IdentidadeAutenticada = Depends(identidade_autenticada), s: Session = Depends(banco)) -> dict:
+    # Sair continua disponível mesmo se houver ambiguidade de usuários na beta.
+    acesso.encerrar_sessao_autorizada(s, contexto, identidade.sessao.id)
+    from assessor.api import conversas
+    conversas.encerrar(identidade.sessao.id)  # a conversa com o assistente unificado acaba junto com a sessão
     resposta.delete_cookie(COOKIE, path="/api")
     return {"ok": True}
 
@@ -242,16 +272,27 @@ def membro_pessoa(nome: str, _=Depends(sessao_valida), s: Session = Depends(banc
     return membros.dados_pessoa(s, nome, agora().date())
 
 
+def _sexo(texto: str) -> str:
+    """"masculino", "homens", "M" → "M" (como no cadastro): a MESMA regra do cérebro do WhatsApp. Antes a rota comparava o
+    texto cru e "masculino" dava zero (achado na equivalência WhatsApp × Voice, 13/11/2026). Valor que não é homem nem mulher
+    dá 422: nunca vira "sem filtro" (o total de membros passaria por resposta de homens ou mulheres)."""
+    from assessor.ia.ferramentas import _sexo as regra_do_cerebro
+    sexo = regra_do_cerebro(texto)
+    if (texto or "").strip() and not sexo:
+        raise HTTPException(422, "sexo inválido: use homens/masculino/M ou mulheres/feminino/F")
+    return sexo
+
+
 @router.get("/membros/contagem")
 def membros_contagem(igreja_id: int | None = None, classificacao: str = "", sexo: str = "",
                      _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
-    return membros.dados_contar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, sexo)
+    return membros.dados_contar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, _sexo(sexo))
 
 
 @router.get("/membros")
 def membros_lista(igreja_id: int | None = None, classificacao: str = "", sexo: str = "",
                   _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
-    return membros.dados_listar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, sexo)
+    return membros.dados_listar(s, _igreja(s, igreja_id).id if igreja_id else None, classificacao, _sexo(sexo))
 
 
 @router.get("/lideres")
@@ -394,6 +435,39 @@ def relatorio_nomeacoes(igreja_id: int, _=Depends(sessao_valida), s: Session = D
                 f"relacao-oficiais-{normalizar(ig.nome).replace(' ', '-')}-{agora().date().isoformat()}.pdf")
 
 
+# ---------------- comissão intencional (7Mount) ----------------
+
+def _mes_pauta(mes: str | None) -> tuple[int | None, bool]:
+    """?mes=1..12 ou ?mes=todas (plano anual); vazio = o mês de hoje."""
+    if not mes:
+        return None, False
+    if mes == "todas":
+        return None, True
+    if not mes.isdigit() or not 1 <= int(mes) <= 12:
+        raise HTTPException(422, "mês inválido: use 1 a 12 ou 'todas'")
+    return int(mes), False
+
+
+@router.get("/comissao-intencional/{igreja_id}")
+def comissao_intencional_pauta(igreja_id: int, mes: str | None = None, _=Depends(sessao_valida),
+                               s: Session = Depends(banco)) -> dict:
+    from assessor.pastoral import comissao_intencional
+    m, todas = _mes_pauta(mes)
+    return comissao_intencional.dados_pauta(s, _igreja(s, igreja_id), agora().date(), m, todas)
+
+
+@router.get("/relatorios/comissao-intencional/{igreja_id}.pdf")
+def relatorio_comissao_intencional(igreja_id: int, mes: str | None = None, _=Depends(sessao_valida),
+                                   s: Session = Depends(banco)) -> Response:
+    from assessor.comum import normalizar
+    from assessor.pastoral import comissao_intencional
+    m, todas = _mes_pauta(mes)
+    ig = _igreja(s, igreja_id)
+    d = comissao_intencional.dados_pauta(s, ig, agora().date(), m, todas)
+    return _pdf(pdf.pdf_comissao_intencional(d), f"comissao-intencional-{normalizar(ig.nome).replace(' ', '-')}-"
+                                                 f"{'plano-anual' if todas else normalizar(d['mes_nome'])}.pdf")
+
+
 # ---------------- Meu Secretário (especialista no Manual da Igreja) ----------------
 
 class Pergunta(BaseModel):
@@ -448,6 +522,45 @@ def planejador_perguntar(p: PerguntaPlanejador, _=Depends(sessao_valida), s: Ses
                             "chave ANTHROPIC_API_KEY, a IA chegou ao teto do mês ou a API falhou. Tente de novo mais "
                             "tarde.", "disponivel": False}
     return {"resposta": r.resposta, "disponivel": True}
+
+
+# ---------------- Meu Assessor unificado (fase 1): o MESMO coordenador do WhatsApp, só leitura ----------------
+
+class PerguntaAssistente(BaseModel):
+    pergunta: str
+    canal: str = "voz"  # voz | app: só muda a origem anotada; a regra é a mesma
+
+
+@router.post("/assistente")
+def assistente_perguntar(p: PerguntaAssistente, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco),
+                         agenda_factory=Depends(obter_agenda_factory)) -> dict:
+    """Uma pergunta ao Meu Assessor pelo app ou pelo Voice: passa pelo `coordenar` do WhatsApp (atalhos, agentes,
+    ferramentas e cérebro), no perfil SOMENTE LEITURA. Dado restrito (🔒) só com o código confirmado nos últimos 10
+    minutos (mesma regra das rotas restritas). A conversa recente é desta sessão, só em memória, sem dado restrito.
+    Resposta estruturada: o canal adapta para texto ou voz. Sem IA disponível, `disponivel` vem falso (sem chute)."""
+    from assessor.agentes.coordenador import coordenar
+    from assessor.api import conversas
+    from assessor.main import obter_ia
+    from assessor.processamento import status_sistema
+    pergunta = " ".join(p.pergunta.split())[:2000]
+    if len(pergunta) < 2:
+        raise HTTPException(422, "escreva a pergunta")
+    canal = "voz" if p.canal not in ("voz", "app") else p.canal
+    momento = agora()
+    liberado = acesso.confirmado_recentemente(se, momento)
+    ia = obter_ia()
+    api = agenda_factory(s)
+    ctx = Contexto(s=s, agenda=api, agora=momento, status=status_sistema(s, ia, api is not None), ia=ia,
+                   origem="audio" if canal == "voz" else "texto", historico=conversas.historico(se.id),
+                   permitir_restritas=liberado)
+    r = coordenar(pergunta, ia, ctx, somente_leitura=True)
+    if r.restrito:
+        auditoria.registrar(s, "app.assistente.restrito", "", f"consulta restrita pelo assistente ({canal})", canal="app",
+                            usuario=s.get(UsuarioApp, se.usuario_id).nome)
+    conversas.anotar(se.id, pergunta, r.resposta, r.restrito)
+    return {"resposta": r.resposta, "intencao": r.intencao, "agente": r.agente, "restrito": r.restrito,
+            "disponivel": r.intencao != "indisponivel", "somente_leitura": True, "restrito_liberado": liberado,
+            "origem": "coordenador do Meu Assessor (o mesmo do WhatsApp)", "canal": canal}
 
 
 @router.get("/alertas")

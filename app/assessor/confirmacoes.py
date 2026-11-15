@@ -2,7 +2,7 @@
 import re
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from assessor.models import ConfirmacaoPendente
@@ -46,8 +46,26 @@ def pendente(s: Session, agora: datetime) -> ConfirmacaoPendente | None:
                  .order_by(ConfirmacaoPendente.id.desc()))
     if c is None:
         return None
-    if _utc(c.expira_em) < _utc(agora):
+    if _utc(c.expira_em) <= _utc(agora):
         c.status = "expirada"
         s.commit()
         return None
     return c
+
+
+def consumir(s: Session, confirmacao_id: int, agora: datetime, status: str = "confirmada") -> bool:
+    """Consome uma pendência uma vez por comparação atômica no banco.
+
+    Não garante retomada do efeito externo depois do commit; isso depende da outbox
+    futura. Não muda o escopo global atual da confirmação, ainda sem tenant/autor.
+    """
+    if status not in ("confirmada", "recusada"):
+        raise ValueError("estado de confirmação inválido")
+    instante = _utc(agora)
+    base = (ConfirmacaoPendente.id == confirmacao_id, ConfirmacaoPendente.status == "pendente")
+    s.execute(update(ConfirmacaoPendente).where(*base, ConfirmacaoPendente.expira_em <= instante)
+              .values(status="expirada").execution_options(synchronize_session="fetch"))
+    resultado = s.execute(update(ConfirmacaoPendente).where(*base, ConfirmacaoPendente.expira_em > instante)
+                          .values(status=status).execution_options(synchronize_session="fetch"))
+    s.commit()
+    return resultado.rowcount == 1

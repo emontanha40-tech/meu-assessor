@@ -12,6 +12,8 @@ O PC pode estar em suspensão no horário. Por isso, em vez de um disparo único
 a cada poucos minutos faz cada tarefa assim que possível — uma única vez por dia e só até
 LIMITE_HORA (depois disso já não faz sentido um "bom dia").
 """
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import logging
 from collections.abc import Callable
 from datetime import datetime, time
@@ -57,6 +59,7 @@ def _marcar_feito(s: Session, chave: str, agora: datetime) -> None:
 
 def enviar_resumo_diario(sessao_factory, canal, agenda_factory, agora: datetime | None = None,
                          forcar: bool = False) -> str:
+    exigir_efeito(Efeito.ROTINA)
     from assessor.processamento import enviar  # evita import circular
 
     cfg = get_settings()
@@ -80,6 +83,7 @@ CHAVE_PAUSAS = "pausas_automaticas_em"
 
 def atualizar_pausas(sessao_factory, agenda_factory, agora: datetime | None = None, forcar: bool = False) -> str:
     """Uma vez por dia: a rotina se adapta ao itinerário e aos calendários (pausas automáticas)."""
+    exigir_efeito(Efeito.ROTINA)
     from assessor.agenda import pausas  # import tardio: evita ciclo
 
     agora = agora or datetime.now(FUSO)
@@ -96,6 +100,7 @@ def atualizar_pausas(sessao_factory, agenda_factory, agora: datetime | None = No
 
 def propor_aniversarios(sessao_factory, canal, agora: datetime | None = None, forcar: bool = False) -> str:
     """Manda ao GRUPO a lista do dia com as felicitações prontas. Não envia nada aos aniversariantes."""
+    exigir_efeito(Efeito.ROTINA)
     from assessor.processamento import enviar  # evita import circular
 
     cfg = get_settings()
@@ -116,6 +121,7 @@ def propor_aniversarios(sessao_factory, canal, agora: datetime | None = None, fo
 
 def lembrar_indicadores(sessao_factory, canal, agora: datetime | None = None, forcar: bool = False) -> str:
     """No dia em que cada boletim do Power BI costuma atualizar, avisa no grupo o que é preciso para a leitura."""
+    exigir_efeito(Efeito.ROTINA)
     from assessor.indicadores import lembrete
     from assessor.processamento import enviar  # evita import circular
 
@@ -139,7 +145,8 @@ CHAVE_COPIA = "copia_banco_conferida_em"
 
 def conferir_copia_banco(sessao_factory, agora: datetime | None = None, forcar: bool = False,
                          pasta: str | None = None) -> str:
-    """Confere se o serviço backup já fez a cópia de hoje (arquivo assessor-AAAA-MM-DD.sql.gz não vazio)."""
+    """Confere presença de cópia local; NÃO comprova restauração ou backup externo."""
+    exigir_efeito(Efeito.ROTINA)
     agora = agora or datetime.now(FUSO)
     if not forcar and not (_horario() <= agora.time() < LIMITE_HORA):
         return "pulado:fora_do_horario"
@@ -147,6 +154,22 @@ def conferir_copia_banco(sessao_factory, agora: datetime | None = None, forcar: 
         if not forcar and _ja_feito_hoje(s, CHAVE_COPIA, agora):
             return "pulado:ja_conferida"
         pasta_copias = Path(pasta or Path(get_settings().dados_dir) / "backups")
+        for conjunto in pasta_copias.glob("conjunto.*"):
+            if conjunto.is_symlink() or not conjunto.is_dir():
+                continue
+            marcador = conjunto / "CONCLUIDO"
+            if marcador.is_symlink() or not marcador.is_file():
+                continue
+            if datetime.fromtimestamp(marcador.stat().st_mtime, FUSO).date() != agora.date():
+                continue
+            if marcador.read_text() != "assessor evolution n8n\n":
+                continue
+            dumps = [conjunto / f"{nome}.dump" for nome in ("assessor", "evolution", "n8n")]
+            if not all(not f.is_symlink() and f.is_file() and f.stat().st_size > 0 for f in dumps):
+                continue
+            _marcar_feito(s, CHAVE_COPIA, agora)
+            return "conferida:cópia local presente; restauração não verificada"
+        # Compatibilidade de leitura: não excluir nem converter cópias antigas.
         arquivo = pasta_copias / f"assessor-{agora.date().isoformat()}.sql.gz"
         if not arquivo.is_file() or arquivo.stat().st_size < 1000:
             raise RuntimeError(f"cópia de hoje não encontrada ({arquivo.name}); confira: docker compose logs backup")
@@ -169,6 +192,7 @@ def tarefas(sessao_factory, canal_factory, agenda_factory) -> dict[str, Callable
 
 def rodar_manha(sessao_factory, lista: dict[str, Callable[[bool], str]], avisar=None) -> dict[str, str]:
     """Uma checagem do agendador: cada automação pelo controle operacional; uma com erro não impede as outras."""
+    exigir_efeito(Efeito.ROTINA)
     resultados = {}
     for codigo, tarefa in lista.items():
         r = automacoes.executar(sessao_factory, codigo, tarefa, avisar=avisar)
@@ -181,6 +205,7 @@ def rodar_manha(sessao_factory, lista: dict[str, Callable[[bool], str]], avisar=
 
 
 def iniciar(sessao_factory, canal_factory, agenda_factory) -> BackgroundScheduler:
+    exigir_efeito(Efeito.AGENDADOR)
     from assessor.processamento import enviar  # evita import circular
 
     sched = BackgroundScheduler(timezone=FUSO)

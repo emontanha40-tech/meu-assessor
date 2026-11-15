@@ -43,7 +43,7 @@ def test_sucesso_fica_registrado_e_checagem_vazia_nao(fabrica):
 def test_falha_tenta_ate_tres_vezes_com_intervalo_e_avisa_uma_vez(fabrica):
     avisos = []
     rodar = lambda quando: automacoes.executar(fabrica, "resumo_diario", quebra, quando, avisar=avisos.append)
-    assert rodar(MANHA) == "falha:RuntimeError: Google fora do ar"
+    assert rodar(MANHA) == "falha:RuntimeError: falha operacional"
     assert rodar(MANHA + timedelta(minutes=5)) == "pulado:aguardando_nova_tentativa"  # espera 10 min
     rodar(MANHA + timedelta(minutes=10))
     assert avisos == []

@@ -61,6 +61,11 @@ def test_service_worker_nao_guarda_dados():
 # ---------------- modo demonstração ----------------
 
 def test_demo_nao_liga_agendador_nem_aceita_whatsapp(monkeypatch):
+    monkeypatch.setenv("MODO_OPERACIONAL", "homologacao")
+    for flag in ("AGENDADOR_HABILITADO", "WHATSAPP_HABILITADO", "OAUTH_HABILITADO",
+                 "IA_HABILITADA", "INTEGRACOES_EXTERNAS_HABILITADAS",
+                 "ROTINAS_AUTOMATICAS_HABILITADAS"):
+        monkeypatch.setenv(flag, "false")
     monkeypatch.setenv("MODO_DEMO", "true")
     monkeypatch.setenv("WEBHOOK_TOKEN", "segredo")
     get_settings.cache_clear()
@@ -70,7 +75,7 @@ def test_demo_nao_liga_agendador_nem_aceita_whatsapp(monkeypatch):
     monkeypatch.setattr(agendador, "iniciar", nao_pode)
     with TestClient(main.app) as c:  # roda o início da aplicação
         r = c.post("/webhook/evolution", json={"event": "x"}, headers={"X-Assessor-Token": "segredo"})
-    assert r.status_code == 401
+    assert r.status_code == 503
 
 
 def test_gerador_recusa_banco_que_nao_e_demo():

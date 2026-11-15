@@ -24,6 +24,22 @@ art. 5º, II). As regras abaixo valem para o WhatsApp e para o aplicativo.
   `docker compose exec app python -m assessor.api.usuario criar`. Também: `desbloquear` e `sair-de-tudo`.
 - Quando houver HTTPS (celular ou servidor), ligar `APP_COOKIE_SEGURO=true` no `.env`.
 
+### Recuperação de acesso (conta que já existe)
+
+Não há "esqueci a senha" por tela, WhatsApp ou rota: só o dono, no terminal da máquina do backend (`docker exec -it`), e o MFA nunca é desativado.
+
+| Situação | Comando (`python -m assessor.api.usuario …`) | Prova exigida |
+|---|---|---|
+| Ver se dá para recuperar (só lê) | `verificar-recuperacao` | — |
+| Senha esquecida, autenticador em mãos | `redefinir-senha` | código atual do autenticador (preservado) |
+| Aparelho do autenticador perdido, senha em mãos | `reinscrever-autenticador` | senha atual + código do aparelho NOVO |
+| Senha E autenticador perdidos | **nenhum comando, de propósito** (anularia o MFA) | exige decisão do dono e desenvolvimento com verificação independente |
+
+Em todos: cópia de segurança `assessor-*.sql.gz` de até 2 h, íntegra e contendo a conta (senão nada é alterado; o comando mostra como criar a cópia);
+senha digitada oculta; frase de confirmação; 3 tentativas por execução e as mesmas travas do login (5 erros = 15 min); uma transação que muda só a
+conta indicada, encerra as sessões dela (app e Voice) e grava a auditoria (canal `admin`, sem segredo). Google, Microsoft, Evolution e `SECRET_KEY`
+não são tocados. Detalhes e testes: `app/assessor/api/recuperacao.py`, `app/tests/test_recuperacao_acesso.py`.
+
 ## Dados
 
 - Segredos só no `.env` (fora do Git); dados em `app/dados/` e cópias do banco também fora do Git.

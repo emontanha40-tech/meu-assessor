@@ -116,8 +116,9 @@ def test_login_cookie_seguro_e_sair(cliente, segredo, fabrica):
 
 
 def test_codigo_nao_vale_duas_vezes_e_senha_errada_nao_entra(cliente, segredo):
-    assert entrar(cliente, segredo).status_code == 200
-    assert entrar(cliente, segredo).status_code == 401  # o mesmo código de novo
+    payload = {"usuario": "pastor", "senha": SENHA, "codigo": codigo(segredo)}
+    assert cliente.post("/api/v1/entrar", json=payload).status_code == 200
+    assert cliente.post("/api/v1/entrar", json=payload).status_code == 401  # exatamente o mesmo código
     r = cliente.post("/api/v1/entrar", json={"usuario": "pastor", "senha": "senha-errada-1",
                                              "codigo": codigo(segredo, 1)})
     assert r.status_code == 401
@@ -190,7 +191,8 @@ def test_api_e_so_leitura():
     # /secretario é POST só para a pergunta ir no corpo; não altera dados (só registra o custo da IA)
     # /secretario, /planejador e /fidelidade/pessoa são POST só para o texto (pergunta, nome) ir no corpo, fora do
     # endereço e dos registros do servidor; não alteram dados (o planejador só propõe: sem a ferramenta de ações)
-    assert sorted(escrita) == [("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
+    # /assistente (Meu Assessor unificado) é o coordenador do WhatsApp no perfil SOMENTE LEITURA: sem ações nem envios
+    assert sorted(escrita) == [("/api/v1/assistente", "POST"), ("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
                                ("/api/v1/fidelidade/pessoa", "POST"), ("/api/v1/planejador", "POST"),
                                ("/api/v1/sair", "POST"), ("/api/v1/secretario", "POST")]
 
@@ -290,6 +292,19 @@ def test_nomeacoes_no_aplicativo(cliente, segredo, fabrica):
     assert cliente.get(f"/api/v1/nomeacoes/{sert.id}/fidelidade").status_code == 403  # 🔒 pede o código
     with fabrica() as s:
         assert "app.nomeacoes.fidelidade" in {l.acao for l in s.scalars(select(LogAuditoria))}
+
+
+def test_comissao_intencional_no_aplicativo(cliente, segredo, fabrica):
+    with fabrica() as s:
+        sert = s.scalar(select(Igreja))
+    assert cliente.get(f"/api/v1/comissao-intencional/{sert.id}").status_code == 401
+    entrar(cliente, segredo)
+    r = cliente.get(f"/api/v1/comissao-intencional/{sert.id}?mes=12")
+    assert r.status_code == 200 and [p["codigo"] for p in r.json()["pautas"]] == ["dizimistas", "ofertantes"]
+    assert len(cliente.get(f"/api/v1/comissao-intencional/{sert.id}?mes=todas").json()["pautas"]) == 7
+    assert cliente.get(f"/api/v1/comissao-intencional/{sert.id}?mes=13").status_code == 422
+    pdf_r = cliente.get(f"/api/v1/relatorios/comissao-intencional/{sert.id}.pdf?mes=3")
+    assert pdf_r.status_code == 200 and pdf_r.content.startswith(b"%PDF")
 
 
 def test_fidelidade_pessoa_pelo_corpo_do_pedido(cliente, segredo, fabrica):

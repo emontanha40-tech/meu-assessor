@@ -1,6 +1,10 @@
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import model_validator
+from typing import Literal
+
+from assessor.politica_operacional import Efeito, PoliticaOperacional
 
 
 class Settings(BaseSettings):
@@ -9,6 +13,33 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=None, extra="ignore")
 
     database_url: str = "sqlite:///./assessor.db"
+
+    modo_operacional: Literal["homologacao", "producao"] = "homologacao"
+    agendador_habilitado: bool = False
+    whatsapp_habilitado: bool = False
+    oauth_habilitado: bool = False
+    ia_habilitada: bool = False
+    integracoes_externas_habilitadas: bool = False
+    rotinas_automaticas_habilitadas: bool = False
+
+    def politica_operacional(self) -> PoliticaOperacional:
+        flags = {
+            Efeito.AGENDADOR: self.agendador_habilitado,
+            Efeito.WHATSAPP: self.whatsapp_habilitado,
+            Efeito.OAUTH: self.oauth_habilitado,
+            Efeito.IA: self.ia_habilitada,
+            Efeito.INTEGRACAO: self.integracoes_externas_habilitadas,
+            Efeito.ROTINA: self.rotinas_automaticas_habilitadas,
+        }
+        permissoes = frozenset(efeito for efeito, ativo in flags.items() if ativo)
+        if self.modo_demo and permissoes:
+            raise ValueError("demonstração não permite efeitos operacionais")
+        return PoliticaOperacional(self.modo_operacional, permissoes)
+
+    @model_validator(mode="after")
+    def validar_politica_operacional(self):
+        self.politica_operacional()
+        return self
 
     # WhatsApp (Evolution)
     evolution_url: str = "http://evolution:8080"

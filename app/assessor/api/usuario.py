@@ -4,13 +4,18 @@ Dentro do container, de forma interativa:
     docker compose exec app python -m assessor.api.usuario criar
     docker compose exec app python -m assessor.api.usuario desbloquear
     docker compose exec app python -m assessor.api.usuario sair-de-tudo      (encerra todas as sessões)
+
+Recuperação de acesso (conta que já existe; ver assessor/api/recuperacao.py e docs/SEGURANCA.md). Só em terminal interativo:
+    docker exec -it meu-assessor-app-1 python -m assessor.api.usuario verificar-recuperacao      (só lê; nada é alterado)
+    docker exec -it meu-assessor-app-1 python -m assessor.api.usuario redefinir-senha            (autenticador atual preservado)
+    docker exec -it meu-assessor-app-1 python -m assessor.api.usuario reinscrever-autenticador   (precisa da senha atual)
 """
 import sys
 from getpass import getpass
 
 from sqlalchemy import select, update
 
-from assessor.api import acesso
+from assessor.api import acesso, recuperacao
 from assessor.config import get_settings
 from assessor.models import SessaoApp, UsuarioApp
 
@@ -74,8 +79,16 @@ def main(argv: list[str]) -> None:
             print(desbloquear(s))
         elif comando == "sair-de-tudo":
             print(sair_de_tudo(s))
+        elif comando == "verificar-recuperacao":
+            print(recuperacao.verificar(s))
+        elif comando == "redefinir-senha":
+            recuperacao.exigir_terminal()
+            print(recuperacao.redefinir_senha(s))
+        elif comando == "reinscrever-autenticador":
+            recuperacao.exigir_terminal()
+            print(recuperacao.reinscrever_autenticador(s))
         else:
-            sys.exit("Use: criar | desbloquear | sair-de-tudo")
+            sys.exit("Use: criar | desbloquear | sair-de-tudo | verificar-recuperacao | redefinir-senha | reinscrever-autenticador")
 
 
 if __name__ == "__main__":

@@ -173,7 +173,7 @@ def test_falha_da_ia_vira_registro_e_aviso(s, cfg):
     canal = CanalFake()
     assert processar(evento("oi"), s, canal, IAQuebrada(), cfg) == "erro"
     ex = s.scalars(select(ExecucaoAgente)).one()
-    assert ex.status == "erro" and "timeout" in ex.erro
+    assert ex.status == "erro" and "RuntimeError" in ex.erro
     assert canal.enviadas[0][1].startswith("🤖 ⚠️")
 
 

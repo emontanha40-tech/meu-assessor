@@ -162,7 +162,17 @@ def igreja_da_frase(s: Session, texto: str) -> tuple[Igreja | None, bool]:
     apelido ("central")."""
     frase = f" {normalizar(texto)} "
     achadas: set[int] = set()
-    for i in s.scalars(select(Igreja)):
+    igrejas = list(s.scalars(select(Igreja)))
+    # Nome COMPLETO citado vence a palavra solta: "Cornélio Procópio Central" não fica ambígua só porque outra igreja
+    # também tem "Cornélio" no nome (vale para qualquer lista de igrejas). Um nome contido em outro citado ("Central" dentro
+    # de "Cornélio Procópio Central") sai; duas igrejas distintas citadas por inteiro continuam ambíguas, como antes.
+    completas = [normalizar(i.nome) for i in igrejas if f" {normalizar(i.nome)} " in frase]
+    restantes = [n for n in completas if not any(n != o and f" {n} " in f" {o} " for o in completas)]
+    if len(restantes) == 1:
+        return next(i for i in igrejas if normalizar(i.nome) == restantes[0]), False
+    if len(restantes) > 1:
+        return None, True
+    for i in igrejas:
         nome = normalizar(i.nome)
         if f" {nome} " in frase or any(len(p) >= 6 and f" {p} " in frase for p in nome.split()):
             achadas.add(i.id)

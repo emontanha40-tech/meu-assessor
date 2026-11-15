@@ -46,6 +46,7 @@ docker compose exec app python -m assessor.api.usuario criar
 ```
 
 Também: `desbloquear` (depois de 5 tentativas erradas) e `sair-de-tudo` (encerra todas as sessões).
+Recuperar uma conta que já existe: `verificar-recuperacao`, `redefinir-senha` e `reinscrever-autenticador` (exigem cópia de segurança verificada; ver `docs/SEGURANCA.md`).
 Detalhes em `docs/SEGURANCA.md`.
 
 **Telas (Fase 2, só leitura):** http://127.0.0.1:8000/app/ — Painel, Igrejas, Membros, Aniversários, Visitas e
@@ -98,6 +99,9 @@ Depois de editar o `.env`, rode `docker compose up -d app` para aplicar.
 - visitas e estudos: "visitei a família Silva hoje", "quem está sem visita em Sertaneja"
 - 🗳️ Comissão de nomeações: "nomeações", "nomeações de Sertaneja" (resumo; no app, quadro completo, fidelidade
   dos líderes 🔒 e a Relação de Oficiais em PDF já preenchida com os ocupantes atuais)
+- 🎯 Comissão Intencional (7Mount): "comissão intencional", "comissão intencional de Sertaneja", "... de março",
+  "... plano anual", "... em PDF" (a pauta do mês pela agenda anual, já preenchida com o que o assessor tem; o que
+  falta fica marcado para a comissão; detalhes em `docs/comissao-intencional.md`)
 - 📘 Meu Secretário (especialista no Manual da Igreja): "Meu secretário, grupo pode ter diaconisa?", "o que o manual
   diz sobre transferência?" (resposta com a página; também na aba do app); "manual comissão de nomeações" = só trechos
 - itinerário: "meu itinerário de novembro", "itinerário da semana que vem" (por semana e dia)

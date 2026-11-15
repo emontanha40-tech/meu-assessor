@@ -11,7 +11,8 @@ Cada rotina do agendador passa por `executar`, que:
 Nenhuma automação nova roda sem aprovação: só entra aqui o que já foi aprovado pelo pastor.
 A matriz completa (objetivo, fonte, frequência, permissões…) está em docs/AUTOMACOES.md.
 """
-import traceback
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 from assessor.agentes.base import FUSO
 from assessor.comum import normalizar
 from assessor.models import Automacao, ExecucaoAutomacao
+from assessor.seguranca import descrever_falha
 
 MAX_TENTATIVAS = 3
 INTERVALO_TENTATIVA = timedelta(minutes=10)
@@ -98,6 +100,7 @@ def _do_dia(s: Session, codigo: str, chave: str, status: str) -> list[ExecucaoAu
 def executar(sessao_factory, codigo: str, tarefa: Callable[[], str], agora: datetime | None = None,
              origem: str = "agendador", avisar: Callable[[str], None] | None = None) -> str:
     """Roda uma automação com registro, limite de tentativas e proteção contra execução dupla."""
+    exigir_efeito(Efeito.ROTINA)
     relogio = (lambda: agora) if agora is not None else (lambda: datetime.now(FUSO))
     inicio = relogio()
     chave = inicio.date().isoformat()
@@ -128,8 +131,8 @@ def executar(sessao_factory, codigo: str, tarefa: Callable[[], str], agora: date
         with sessao_factory() as s:
             ex = s.get(ExecucaoAutomacao, ex_id)
             ex.status, ex.fim = "falha", relogio()
-            ex.resultado = f"{type(e).__name__}: {e}"[:200]
-            ex.erro = traceback.format_exc()[-4000:]
+            ex.resultado = descrever_falha(e)
+            ex.erro = ex.resultado
             desistiu = origem == "agendador" and ex.tentativa >= MAX_TENTATIVAS
             resultado = ex.resultado
             s.commit()
@@ -177,6 +180,7 @@ def retomar(s: Session, codigo: str) -> str:
 
 def reexecutar(codigo: str) -> str:
     """Roda agora, mesmo fora do horário ou já feita hoje (pedido do pastor)."""
+    exigir_efeito(Efeito.ROTINA)
     tarefa = TAREFAS.get(codigo)
     if tarefa is None or SESSAO_FACTORY is None:
         return "O agendador não está ativo agora, então não consigo rodar essa automação."

@@ -224,8 +224,15 @@ def dados_ficha_igreja(s: Session, igreja: Igreja, hoje: date) -> dict:
         "escola_sabatina": _escola_sabatina(s, igreja.id),
         "cruzamentos": _cruzamentos(s, igreja.id, of_c),
         "acompanhamento": _acompanhamento(s, igreja.id, hoje),
+        "comissao_intencional": _comissao_intencional(s, igreja, hoje),
         "referencias": dados_referencias(s),
     }
+
+
+def _comissao_intencional(s: Session, igreja: Igreja, hoje: date) -> dict:
+    """Pautas do mês da Comissão Intencional e quantos itens o assessor já preenche (pastoral/comissao_intencional)."""
+    from assessor.pastoral import comissao_intencional
+    return comissao_intencional.dados_resumo(s, igreja, hoje)
 
 
 def ficha_igreja(s: Session, igreja: Igreja, hoje: date) -> str:
@@ -253,6 +260,7 @@ def dados_distrito(s: Session, hoje: date) -> dict:
         ms = _membros(s, i.id)
         oc, ob = _oficiais(s, "c1s1", i), _oficiais(s, "bim", i)
         reg = _regulares(s, i.id, "dizimo")
+        ci = _comissao_intencional(s, i, hoje)
         igrejas.append({
             "id": i.id, "nome": i.nome, "membros": len(ms),
             "frequentes": sum(1 for m in ms if m.classificacao.startswith("1.")),
@@ -263,6 +271,7 @@ def dados_distrito(s: Session, hoje: date) -> dict:
             "presenca_es": _valor(ob, "presenca_es"),
             "dizimo_regulares": reg["regulares"] if reg else None, "dizimo_total": reg["total"] if reg else None,
             "dizimo_recorrentes": reg["recorrentes"] if reg else None,
+            "ci_com_dados": ci["com_dados"], "ci_total": ci["total"],
         })
     return {
         "c1s1_geral": _geral(_oficiais(s, "c1s1", None).get("geral")),

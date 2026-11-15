@@ -17,3 +17,8 @@ def cifrar(texto: str) -> str:
 
 def decifrar(token: str) -> str:
     return _fernet().decrypt(token.encode()).decode()
+
+
+def descrever_falha(erro: Exception) -> str:
+    """Classifica sem copiar mensagem, URL, corpo HTTP, traceback ou dados do erro."""
+    return f"{type(erro).__name__}: falha operacional"

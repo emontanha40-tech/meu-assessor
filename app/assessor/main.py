@@ -1,3 +1,5 @@
+
+from assessor.politica_operacional import Efeito, exigir_efeito, efeito_permitido, OperacaoNaoAutorizada
 import logging
 import secrets
 from pathlib import Path
@@ -5,7 +7,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -40,7 +42,7 @@ def obter_canal() -> Canal:
 
 def obter_ia() -> ProvedorIA | None:
     cfg = get_settings()
-    if not cfg.openai_api_key:
+    if not efeito_permitido(Efeito.IA) or not cfg.openai_api_key:
         return None
     return OpenAIProvedor(cfg.openai_api_key, cfg.openai_model, cfg.openai_model_documentos,
                           ao_usar=lambda **uso: custos.registrar(SessionLocal, **uso))
@@ -51,7 +53,7 @@ def obter_sessao_factory():
 
 
 def agenda_google(s: Session) -> AgendaAPI | None:
-    return GoogleCalendar(lambda: oauth.access_token(s)) if oauth.conectado(s) else None
+    return GoogleCalendar(lambda: oauth.access_token(s)) if efeito_permitido(Efeito.INTEGRACAO) and efeito_permitido(Efeito.OAUTH) and oauth.conectado(s) else None
 
 
 def obter_agenda_factory():
@@ -59,7 +61,7 @@ def obter_agenda_factory():
 
 
 def planilha_google(s: Session) -> PlanilhaAPI | None:
-    return GoogleSheets(lambda: oauth.access_token(s)) if oauth.conectado(s) else None
+    return GoogleSheets(lambda: oauth.access_token(s)) if efeito_permitido(Efeito.INTEGRACAO) and efeito_permitido(Efeito.OAUTH) and oauth.conectado(s) else None
 
 
 def obter_planilha_factory():
@@ -68,8 +70,8 @@ def obter_planilha_factory():
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if get_settings().modo_demo:  # demonstração: nada de rotinas nem mensagens no WhatsApp
-        log.info("modo demonstração: agendador desligado")
+    if get_settings().modo_demo or not efeito_permitido(Efeito.AGENDADOR):
+        log.info("agendador desabilitado pela política operacional")
         yield
         return
     sched = agendador.iniciar(SessionLocal, obter_canal, agenda_google)
@@ -78,6 +80,12 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Meu Assessor", version="0.2.0", lifespan=lifespan)
+@app.exception_handler(OperacaoNaoAutorizada)
+async def efeito_recusado(_request, _erro):
+    return JSONResponse(status_code=503, content={"detail": "efeito operacional não autorizado"},
+                        headers={"Cache-Control": "no-store"})
+
+
 app.include_router(api_rotas.router)  # /api/v1 do aplicativo (Pastor One): só leitura, com login
 # Telas do Pastor One (HTML/CSS/JS simples, sem compilação), servidas pelo próprio assessor
 app.mount("/app", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="app")
@@ -88,6 +96,14 @@ POLITICA_APP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-sr
 
 @app.middleware("http")
 async def cabecalhos_de_seguranca(request: Request, call_next):
+    # Recusar antes de dependências, leitura de corpo, banco ou agendamento.
+    caminho_operacional = request.url.path
+    efeito = (Efeito.WHATSAPP if caminho_operacional.startswith("/webhook/") else
+              Efeito.OAUTH if caminho_operacional.startswith(("/google/", "/microsoft/"))
+              or (caminho_operacional == "/" and "code" in request.query_params) else None)
+    if efeito is not None and not efeito_permitido(efeito):
+        return JSONResponse(status_code=503, content={"detail": "efeito operacional não autorizado"},
+                            headers={"Cache-Control": "no-store"})
     resposta = await call_next(request)
     caminho = request.url.path
     if caminho.startswith(("/app", "/api")):
@@ -125,6 +141,7 @@ async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
                             sessao_factory=Depends(obter_sessao_factory),
                             agenda_factory=Depends(obter_agenda_factory),
                             planilha_factory=Depends(obter_planilha_factory)):
+    exigir_efeito(Efeito.WHATSAPP)
     if cfg.modo_demo or not _token_valido(request.headers.get("x-assessor-token", ""), cfg.webhook_token):
         log.warning("webhook recusado: código secreto ausente ou errado (origem %s)",
                     request.client.host if request.client else "?")
@@ -135,6 +152,7 @@ async def webhook_evolution(request: Request, tarefas: BackgroundTasks,
 
 
 def _processar(corpo, canal, ia, cfg, sessao_factory, agenda_factory, planilha_factory):
+    exigir_efeito(Efeito.WHATSAPP)
     with sessao_factory() as s:
         resultado = processar(corpo, s, canal, ia, cfg, agenda_factory, planilha_factory)
     if resultado not in ("ignorado:evento", "ignorado:outro_chat"):
@@ -167,6 +185,7 @@ def _pref(s: Session, chave: str, valor: str | None = None) -> str:
 
 @app.get("/google/conectar")
 def google_conectar(sessao_factory=Depends(obter_sessao_factory)):
+    exigir_efeito(Efeito.OAUTH)
     try:
         oauth.cliente()
     except FileNotFoundError:
@@ -190,6 +209,7 @@ def raiz(request: Request, tarefas: BackgroundTasks, sessao_factory=Depends(obte
     if "code" not in q:
         return _pagina("Meu Assessor", "O assessor está rodando.")
 
+    exigir_efeito(Efeito.OAUTH)
     with sessao_factory() as s:
         if not q.get("state") or q.get("state") != _pref(s, "oauth_state"):
             return _pagina("Link expirado", "Abra de novo o link de conexão que o assessor mandou.", ok=False)
@@ -211,6 +231,7 @@ def raiz(request: Request, tarefas: BackgroundTasks, sessao_factory=Depends(obte
 
 @app.get("/microsoft/conectar")
 def microsoft_conectar(sessao_factory=Depends(obter_sessao_factory)):
+    exigir_efeito(Efeito.OAUTH)
     state = secrets.token_urlsafe(24)
     verifier, challenge = oauth.novo_pkce()
     with sessao_factory() as s:
@@ -221,6 +242,7 @@ def microsoft_conectar(sessao_factory=Depends(obter_sessao_factory)):
 
 @app.get("/microsoft/retorno")
 def microsoft_retorno(request: Request, sessao_factory=Depends(obter_sessao_factory)):
+    exigir_efeito(Efeito.OAUTH)
     q = request.query_params
     if "error" in q:
         detalhe = q.get("error_description", "").split("\n")[0][:300]
@@ -269,6 +291,7 @@ def verificar_planilha(s: Session, planilha: PlanilhaAPI | None) -> str:
 
 def _pos_conexao(sessao_factory, canal: Canal, cfg: Settings):
     """Cria os calendários que faltarem, confere a planilha e, se ainda não houver rotina, propõe criá-la."""
+    exigir_efeito(Efeito.ROTINA)
     with sessao_factory() as s:
         try:
             api = agenda_google(s)

@@ -14,10 +14,11 @@ import struct
 import time
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, object_session
 
 from assessor.agentes.base import FUSO
+from assessor.autorizacao import AcessoNegado, ContextoAutorizado, Permissao, exigir_usuario
 from assessor.models import SessaoApp, UsuarioApp
 from assessor.seguranca import cifrar, decifrar
 
@@ -78,11 +79,22 @@ def uri_autenticador(segredo_b32: str, nome: str) -> str:
 
 
 def codigo_valido(u: UsuarioApp, codigo: str, agora: datetime) -> bool:
-    """Confere o código e impede reutilizar o mesmo (um código vale uma vez só)."""
+    """Consome o passo atomicamente na transação do chamador, sem confiar no cache ORM."""
     passo = passo_do_codigo(decifrar(u.totp_cifrado), codigo, agora.timestamp())
     if passo is None or passo <= (u.ultimo_passo_totp or 0):
         return False
-    u.ultimo_passo_totp = passo
+    s = object_session(u)
+    if s is None:
+        return False
+    resultado = s.execute(update(UsuarioApp).where(
+        UsuarioApp.id == u.id,
+        UsuarioApp.ultimo_passo_totp < passo,
+        UsuarioApp.totp_cifrado == u.totp_cifrado,
+        UsuarioApp.senha_hash == u.senha_hash,
+    ).values(ultimo_passo_totp=passo).execution_options(synchronize_session=False))
+    if resultado.rowcount != 1:
+        return False
+    s.expire(u, ['ultimo_passo_totp'])
     return True
 
 
@@ -138,11 +150,51 @@ def sessao(s: Session, token: str | None, agora: datetime | None = None) -> Sess
         return None
     agora = agora or datetime.now(FUSO)
     se = s.scalar(select(SessaoApp).where(SessaoApp.token_hash == _hash_token(token), SessaoApp.encerrada.is_(False)))
-    if se is None or agora - _local(se.criada_em) > SESSAO_MAXIMA or agora - _local(se.ultimo_uso) > SESSAO_OCIOSA:
+    if se is None or agora - _local(se.criada_em) >= SESSAO_MAXIMA or agora - _local(se.ultimo_uso) >= SESSAO_OCIOSA:
+        return None
+    if contexto_da_sessao(s, se) is None:
         return None
     se.ultimo_uso = agora
     s.commit()
     return se
+
+
+def contexto_da_sessao(s: Session, se: SessaoApp) -> ContextoAutorizado | None:
+    """Emite identidade pelo vínculo persistido, sem confiar em IDs da requisição.
+
+    O tenant permanece ausente até existir vínculo persistido e homologado.
+    Reconsulta o estado do usuário, inclusive se ele já estiver no cache ORM.
+    Validade temporal e token são verificados por sessao() antes desta função.
+    """
+    u = s.scalar(select(UsuarioApp).where(UsuarioApp.id == se.usuario_id)
+                 .execution_options(populate_existing=True))
+    if se.encerrada or u is None or not u.ativo:
+        return None
+    return ContextoAutorizado(usuario_id=u.id, permissoes=frozenset({
+        Permissao.CONSULTAR_USUARIO, Permissao.ALTERAR_USUARIO}))
+
+
+def consultar_sessao_autorizada(s: Session, contexto: ContextoAutorizado | None,
+                               sessao_id: int) -> SessaoApp | None:
+    """Consulta filtrada por proprietário; recurso alheio e inexistente são indistintos."""
+    if not isinstance(contexto, ContextoAutorizado):
+        raise AcessoNegado("acesso não autorizado")
+    exigir_usuario(contexto, contexto.usuario_id)
+    return s.scalar(select(SessaoApp).where(SessaoApp.id == sessao_id,
+                                           SessaoApp.usuario_id == contexto.usuario_id))
+
+
+def encerrar_sessao_autorizada(s: Session, contexto: ContextoAutorizado | None,
+                              sessao_id: int) -> bool:
+    """Encerra somente sessão do ator; não grava nada se o recurso não pertence a ele."""
+    if not isinstance(contexto, ContextoAutorizado):
+        raise AcessoNegado("acesso não autorizado")
+    exigir_usuario(contexto, contexto.usuario_id, Permissao.ALTERAR_USUARIO)
+    se = consultar_sessao_autorizada(s, contexto, sessao_id)
+    if se is None:
+        return False
+    encerrar(s, se)
+    return True
 
 
 def confirmado_recentemente(se: SessaoApp, agora: datetime | None = None) -> bool:
@@ -153,6 +205,8 @@ def confirmado_recentemente(se: SessaoApp, agora: datetime | None = None) -> boo
 def confirmar(s: Session, se: SessaoApp, codigo: str, agora: datetime | None = None) -> bool:
     """Reconfirma o código para liberar dado restrito por CONFIRMACAO_RESTRITO."""
     agora = agora or datetime.now(FUSO)
+    if contexto_da_sessao(s, se) is None:
+        return False
     u = s.get(UsuarioApp, se.usuario_id)
     if not codigo_valido(u, codigo, agora):
         s.commit()

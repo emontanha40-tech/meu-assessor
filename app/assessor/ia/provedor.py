@@ -3,6 +3,8 @@
 Depois de cada chamada, `ao_usar` recebe só números (modelo, operação, tokens, segundos de áudio) para o
 registro de custo (ia/custos.py). O conteúdo das mensagens nunca é repassado.
 """
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import base64
 import json
 from collections.abc import Callable
@@ -41,6 +43,7 @@ class OpenAIProvedor:
                       tokens_entrada=int(u.get("prompt_tokens") or 0), tokens_saida=int(u.get("completion_tokens") or 0))
 
     def json_chat_imagens(self, sistema: str, texto: str, imagens_jpeg: list[bytes]) -> dict:
+        exigir_efeito(Efeito.IA)
         conteudo = [{"type": "text", "text": texto}] + [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode(),
                                                 "detail": "high"}}
@@ -64,6 +67,7 @@ class OpenAIProvedor:
             return {"_falha": f"resposta incompleta ({escolha.get('finish_reason')})"}
 
     def json_chat(self, sistema: str, usuario: str) -> dict:
+        exigir_efeito(Efeito.IA)
         r = httpx.post(f"{self.URL}/chat/completions", headers=self._headers, timeout=60, json={
             "model": self.modelo,
             "temperature": 0,  # classificar e extrair do mesmo jeito sempre; a mesma frase dá o mesmo resultado
@@ -76,6 +80,7 @@ class OpenAIProvedor:
 
     def json_chat_preciso(self, sistema: str, usuario: str) -> dict:
         """Modelo dos documentos (mais preciso): respostas sobre normas do Manual, onde o detalhe importa."""
+        exigir_efeito(Efeito.IA)
         r = httpx.post(f"{self.URL}/chat/completions", headers=self._headers, timeout=90, json={
             "model": self.modelo_documentos, "temperature": 0, "response_format": {"type": "json_object"},
             "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": usuario}],
@@ -85,6 +90,7 @@ class OpenAIProvedor:
         return json.loads(r.json()["choices"][0]["message"]["content"])
 
     def transcrever(self, audio: bytes, nome: str = "audio.ogg") -> str:
+        exigir_efeito(Efeito.IA)
         r = httpx.post(f"{self.URL}/audio/transcriptions", headers=self._headers, timeout=120,
                        files={"file": (nome, audio, "audio/ogg")},
                        data={"model": "whisper-1", "language": "pt", "response_format": "verbose_json"})

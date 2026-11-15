@@ -172,11 +172,12 @@ async function telaIgrejas() {
       <td>${esc(i.nome)}</td><td class="n">${i.membros}</td><td class="n">${esc(pctInt(i.frequentes, i.membros))}</td>
       <td class="n">${i.no_c1s1 ? esc(i.c1s1_pontos) : SEM}</td><td class="n ${classeMeta(i.dizimistas)}">${valorPct(i.dizimistas)}</td>
       <td class="n ${classeMeta(i.comunhao)}">${valorPct(i.comunhao)}</td><td class="n ${classeMeta(i.presenca_es)}">${valorPct(i.presenca_es)}</td>
-      <td class="n">${i.dizimo_total ? esc(pctInt(i.dizimo_regulares, i.dizimo_total)) : SEM}</td></tr>`).join("");
+      <td class="n">${i.dizimo_total ? esc(pctInt(i.dizimo_regulares, i.dizimo_total)) : SEM}</td>
+      <td class="n">${i.ci_total ? `${esc(i.ci_com_dados)}/${esc(i.ci_total)}` : SEM}</td></tr>`).join("");
   $("#conteudo").innerHTML = `<h1>Igrejas</h1>
     <div class="cartao"><div class="tabela-rolagem"><table>
       <thead><tr><th>Igreja</th><th class="n">Membros</th><th class="n">Frequentes</th><th class="n">C1S1</th>
-        <th class="n">Dizimistas</th><th class="n">Comunhão</th><th class="n">Presença ES</th><th class="n">Dízimo regular</th></tr></thead>
+        <th class="n">Dizimistas</th><th class="n">Comunhão</th><th class="n">Presença ES</th><th class="n">Dízimo regular</th><th class="n" title="itens da pauta do mês já preenchidos pelo assessor">Comissão intencional</th></tr></thead>
       <tbody>${linhasTab}</tbody></table></div>
       <p class="vazio">Toque numa igreja para ver a ficha. Cores: verde 50%+, âmbar 30–49%, vermelho abaixo de 30%.</p></div>
     <div class="grade-2">
@@ -565,6 +566,50 @@ async function telaNomeacoes() {
   return null;
 }
 
+// ---------------- Comissão Intencional (7Mount): pauta já preenchida com o que o assessor tem ----------------
+async function telaComissao() {
+  const id = estado.igreja || sessionStorage.getItem("comissao_igreja") || String(estado.igrejas[0]?.id || "");
+  if (!id) { $("#conteudo").innerHTML = `<h1>🎯 Comissão Intencional</h1><p class="cartao vazio">Sem dados: nenhuma igreja no cadastro.</p>`; return null; }
+  let mes = "";
+  try { mes = sessionStorage.getItem("comissao_mes") || ""; } catch (e) { mes = ""; }
+  const consulta = mes ? `?mes=${encodeURIComponent(mes)}` : "";
+  const d = await api(`/comissao-intencional/${Number(id)}${consulta}`);
+  const opcoes = estado.igrejas.map((i) => `<option value="${i.id}" ${String(i.id) === String(id) ? "selected" : ""}>${esc(i.nome)}</option>`).join("");
+  const meses = [`<option value="" ${mes ? "" : "selected"}>Mês atual</option>`]
+    .concat(d.agenda.map((a) => `<option value="${a.mes}" ${String(a.mes) === mes ? "selected" : ""}>${esc(a.mes_nome)}: ${esc(a.pautas.join(", "))}</option>`))
+    .concat([`<option value="todas" ${mes === "todas" ? "selected" : ""}>Plano anual (todas as pautas)</option>`]).join("");
+  const valor = (i) => i.tem ? esc(i.valor) : `<span class="medio">falta</span>`;
+  const tabelaItens = (p) => `<div class="tabela-rolagem"><table class="quebra"><thead><tr><th>${p.emitido_em ? `Emitido em ${esc(dataBR(p.emitido_em))}` : "Item"}</th><th class="n">Qtde / valor</th><th>Fonte</th></tr></thead><tbody>
+    ${p.itens.map((i) => `<tr><td>${esc(i.rotulo)}</td><td class="n">${valor(i)}</td><td class="vazio">${esc(i.fonte)}${i.detalhe ? ` · ${esc(i.detalhe)}` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  const tabelaRoda = (p) => `<p class="vazio">Trimestre: ${esc(p.trimestre)}</p><div class="tabela-rolagem"><table><thead><tr><th>Índice</th>${p.meses.map((m) => `<th class="n">${esc(mesCurto(m))}</th>`).join("")}<th>Fonte</th></tr></thead><tbody>
+    ${p.roda.map((r) => `<tr><td>${esc(r.nome)}</td>${r.meses.map((v) => `<td class="n ${classeMeta(v.valor)}">${v.valor == null ? `<span class="medio">falta</span>` : `${valorPct(v.valor)}${v.pessoas != null ? ` <span class="vazio">(${esc(v.pessoas)})</span>` : ""}`}</td>`).join("")}<td class="vazio">${esc(r.fonte)}</td></tr>`).join("")}</tbody></table></div>`;
+  const lista = (p) => !p.lista?.length ? "" : `<div class="tabela-rolagem"><table class="quebra"><thead><tr><th>Novo na fé</th><th>Batismo</th><th>Classificação</th><th class="n">Na ES</th><th>Cargo</th></tr></thead><tbody>
+    ${p.lista.map((x) => `<tr><td>${esc(x.nome)}</td><td>${esc(dataBR(x.batismo))}</td><td class="${x.frequente ? "" : "medio"}">${esc(x.classificacao)}</td><td class="n">${x.presenca_es == null ? SEM : `${esc(x.presenca_es)}%`}</td><td>${x.com_cargo ? "sim" : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  const pautas = d.pautas.map((p) => `<div class="cartao"><h2>${esc(p.titulo)} <span class="vazio">· ${esc(p.verbo)}</span></h2>
+    <p class="vazio">Propõe-se: ${esc(p.proposta)}</p>
+    ${p.codigo === "roda_discipulado" ? tabelaRoda(p) + tabelaItens({ itens: p.itens.filter((i) => i.rotulo.startsWith("Escola Sabatina")) }) : tabelaItens(p)}
+    ${lista(p)}
+    ${p.analise?.length ? `<h3>🔎 Base de análise — ${esc(d.igreja.nome)}</h3><ul class="lista-simples">${p.analise.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : ""}
+    ${p.nota ? `<p class="vazio">${esc(p.nota)}</p>` : ""}
+    ${p.campos_comissao.length ? `<p class="vazio">Para a comissão escrever (no PDF): ${esc(p.campos_comissao.join(" · "))}.</p>` : ""}</div>`).join("");
+  const pdfMes = mes ? `?mes=${encodeURIComponent(mes)}` : "";
+  $("#conteudo").innerHTML = `<div class="controles"><h1>🎯 Comissão Intencional</h1>
+      <label>Igreja<select id="ci-igreja">${opcoes}</select></label>
+      <label>Pauta<select id="ci-mes">${meses}</select></label>
+      ${botaoPdf(`/relatorios/comissao-intencional/${Number(id)}.pdf${pdfMes}`)}</div>
+    <p class="vazio">A pauta do plano anual do 7Mount já preenchida com o que o assessor tem (ACMS, Minha ES, Power BI e fidelidade). Onde está "falta", a comissão levanta. Só consulta: a análise e as ações são da comissão.</p>
+    <div class="grade">
+      ${kpi("Pauta", esc(d.todas ? "plano anual" : d.mes_nome), esc(d.pautas.map((p) => p.titulo).join(", ")))}
+      ${kpi("Já preenchidos", `${esc(d.com_dados)}/${esc(d.total)}`, "itens com dado no assessor")}
+      ${kpi("Para a comissão levantar", esc(d.faltam.length), "itens sem fonte no sistema")}
+    </div>
+    ${pautas}
+    ${fonte(d.fonte)}`;
+  $("#ci-igreja").addEventListener("change", (e) => { sessionStorage.setItem("comissao_igreja", e.target.value); estado.igreja ? escolherIgreja(e.target.value) : mostrar(); });
+  $("#ci-mes").addEventListener("change", (e) => { try { sessionStorage.setItem("comissao_mes", e.target.value); } catch (err) { /* sem armazenamento: segue no mês atual */ } mostrar(); });
+  return null;
+}
+
 // ---------------- Meu Secretário: especialista no Manual da Igreja ----------------
 // As conversas ficam só na memória da página (nada guardado no navegador).
 const conversaSecretario = [];
@@ -744,7 +789,7 @@ async function telaPlanejador() {
 const TELAS = { painel: telaPainel, igrejas: telaIgrejas, membros: telaMembros, aniversarios: telaAniversarios, visitas: telaVisitas,
   agenda: telaAgenda, itinerario: () => telaConsulta("itinerario"), anp: () => telaConsulta("anp"),
   departamentais: () => telaConsulta("departamentais"), planejamento: () => telaConsulta("itinerario"), planejador: telaPlanejador,
-  nomeacoes: telaNomeacoes, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
+  nomeacoes: telaNomeacoes, comissao: telaComissao, secretario: telaSecretario, automacoes: telaAutomacoes, financas: telaFinancas, fidelidade: telaFidelidade, indicadores: telaIndicadores };
 const nomeIgreja = (id) => estado.igrejas.find((i) => String(i.id) === String(id))?.nome || "";
 
 function escolherIgreja(id) {

@@ -4,6 +4,8 @@ Escopos mínimos: Mail.Read (ler os e-mails das assinaturas do Power BI), User.R
 offline_access (renovar sem pedir login de novo). Quem decide se o usuário pode autorizar é a organização:
 se ela exigir aprovação do administrador, a própria tela da Microsoft oferece o pedido.
 """
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import base64
 import json
 from datetime import UTC, datetime, timedelta
@@ -24,6 +26,7 @@ TOKEN_URL = f"{BASE}/token"
 
 
 def url_autorizacao(state: str, challenge: str) -> str:
+    exigir_efeito(Efeito.OAUTH)
     cfg = get_settings()
     return AUTH_URL + "?" + urlencode({
         "client_id": cfg.microsoft_client_id,
@@ -39,6 +42,7 @@ def url_autorizacao(state: str, challenge: str) -> str:
 
 
 def trocar_codigo(codigo: str, verifier: str) -> dict:
+    exigir_efeito(Efeito.OAUTH)
     cfg = get_settings()
     r = httpx.post(TOKEN_URL, timeout=30, data={
         "client_id": cfg.microsoft_client_id, "code": codigo, "redirect_uri": cfg.microsoft_redirect_uri,
@@ -59,6 +63,7 @@ def _email_do_id_token(id_token: str) -> str:
 
 
 def salvar_tokens(s: Session, tokens: dict) -> CredencialMicrosoft:
+    exigir_efeito(Efeito.OAUTH)
     cred = s.scalar(select(CredencialMicrosoft)) or CredencialMicrosoft()
     if tokens.get("refresh_token"):
         cred.refresh_token_enc = cifrar(tokens["refresh_token"])
@@ -79,6 +84,7 @@ def conectado(s: Session) -> bool:
 
 def access_token(s: Session) -> str:
     """Devolve um access token válido, renovando com o refresh token quando preciso."""
+    exigir_efeito(Efeito.OAUTH)
     cred = s.scalar(select(CredencialMicrosoft))
     if not cred or not cred.refresh_token_enc:
         raise RuntimeError("Microsoft 365 não conectado")

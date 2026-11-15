@@ -1,4 +1,6 @@
 """Cliente mínimo da Google Calendar API v3 (REST)."""
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
@@ -26,6 +28,7 @@ class GoogleCalendar:
         self._token = token
 
     def _req(self, metodo: str, caminho: str, **kw) -> dict:
+        exigir_efeito(Efeito.INTEGRACAO)
         r = httpx.request(metodo, BASE + caminho, headers={"Authorization": f"Bearer {self._token()}"},
                           timeout=30, **kw)
         r.raise_for_status()

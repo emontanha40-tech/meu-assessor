@@ -1,3 +1,5 @@
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import base64
 
 import httpx
@@ -43,6 +45,7 @@ class EvolutionCanal:
                                 mimetype=doc.get("mimetype") or "")
 
     def enviar_texto(self, chat_id: str, texto: str) -> str:
+        exigir_efeito(Efeito.WHATSAPP)
         r = httpx.post(f"{self.url}/message/sendText/{self.instancia}", headers=self._headers,
                        json={"number": chat_id, "text": texto}, timeout=30)
         r.raise_for_status()
@@ -51,6 +54,7 @@ class EvolutionCanal:
     def enviar_documento(self, chat_id: str, conteudo: bytes, nome_arquivo: str, legenda: str = "",
                          mimetype: str = "application/pdf") -> str:
         """Envia um arquivo (ex.: relatório em PDF) e devolve o ID da mensagem criada."""
+        exigir_efeito(Efeito.WHATSAPP)
         r = httpx.post(f"{self.url}/message/sendMedia/{self.instancia}", headers=self._headers, timeout=60,
                        json={"number": chat_id, "mediatype": "document", "mimetype": mimetype,
                              "media": base64.b64encode(conteudo).decode(), "fileName": nome_arquivo,
@@ -59,6 +63,7 @@ class EvolutionCanal:
         return (r.json().get("key") or {}).get("id", "")
 
     def listar_contatos(self) -> list[tuple[str, str]]:
+        exigir_efeito(Efeito.WHATSAPP)
         r = httpx.post(f"{self.url}/chat/findContacts/{self.instancia}", headers=self._headers, json={}, timeout=60)
         r.raise_for_status()
         # só contatos com número de telefone (os "@lid" não trazem o número)
@@ -66,6 +71,7 @@ class EvolutionCanal:
                 if str(c.get("remoteJid", "")).endswith("@s.whatsapp.net") and (c.get("pushName") or "").strip()]
 
     def verificar_numeros(self, numeros: list[str]) -> dict[str, str | None]:
+        exigir_efeito(Efeito.WHATSAPP)
         if not numeros:
             return {}
         r = httpx.post(f"{self.url}/chat/whatsappNumbers/{self.instancia}", headers=self._headers,
@@ -76,6 +82,7 @@ class EvolutionCanal:
                 for n, x in zip(numeros, r.json())}
 
     def baixar_midia_base64(self, msg: MensagemRecebida) -> str:
+        exigir_efeito(Efeito.WHATSAPP)
         r = httpx.post(f"{self.url}/chat/getBase64FromMediaMessage/{self.instancia}", headers=self._headers,
                        json={"message": msg.bruto, "convertToMp4": False}, timeout=60)
         r.raise_for_status()

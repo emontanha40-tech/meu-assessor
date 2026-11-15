@@ -1,4 +1,6 @@
 """Cliente mínimo da Google Sheets API v4 (REST)."""
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 from collections.abc import Callable
 from typing import Protocol
 from urllib.parse import quote
@@ -19,6 +21,7 @@ class GoogleSheets:
         self._token = token
 
     def _req(self, metodo: str, caminho: str, **kw) -> dict:
+        exigir_efeito(Efeito.INTEGRACAO)
         r = httpx.request(metodo, BASE + caminho, headers={"Authorization": f"Bearer {self._token()}"},
                           timeout=30, **kw)
         r.raise_for_status()

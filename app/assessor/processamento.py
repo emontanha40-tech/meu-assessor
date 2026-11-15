@@ -1,4 +1,6 @@
 """Pipeline de uma mensagem recebida: filtrar → deduplicar → (transcrever) → coordenar → responder → registrar."""
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import base64
 import logging
 import uuid
@@ -22,6 +24,7 @@ from assessor.ia import custos
 from assessor.ia.provedor import ProvedorIA
 from assessor.models import CredencialGoogle, ExecucaoAgente, Mensagem
 from assessor.comum import MARCA_RESTRITA
+from assessor.seguranca import descrever_falha
 
 # Session -> cliente da agenda/planilha, ou None quando o Google não está conectado
 AgendaFactory = Callable[[Session], AgendaAPI | None]
@@ -37,6 +40,7 @@ def eh_mensagem_de_robo(texto: str) -> bool:
 
 
 def enviar(s: Session, canal: Canal, chat_id: str, texto: str, restrito: bool = False) -> None:
+    exigir_efeito(Efeito.WHATSAPP)
     corpo = f"{PREFIXO_ROBO} {texto}"
     wa_id = canal.enviar_texto(chat_id, corpo) or f"saida-{uuid.uuid4()}"
     # gravar o ID faz o eco desta mensagem no webhook cair na deduplicação
@@ -48,6 +52,7 @@ def enviar(s: Session, canal: Canal, chat_id: str, texto: str, restrito: bool = 
 def enviar_documento(s: Session, canal: Canal, chat_id: str, conteudo: bytes, nome_arquivo: str,
                      legenda: str) -> None:
     """Arquivo do assessor no grupo. A legenda leva o 🤖 e o ID fica gravado: o eco não vira "documento recebido"."""
+    exigir_efeito(Efeito.WHATSAPP)
     corpo = f"{PREFIXO_ROBO} {legenda}"
     wa_id = canal.enviar_documento(chat_id, conteudo, nome_arquivo, corpo) or f"saida-{uuid.uuid4()}"
     s.add(Mensagem(wa_id=wa_id, direcao="saida", tipo="documento", texto=f"{corpo} [{nome_arquivo}]"))
@@ -93,6 +98,7 @@ def status_sistema(s: Session, ia: ProvedorIA | None, agenda_ligada: bool = Fals
 
 def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg: Settings,
               agenda_factory: AgendaFactory | None = None, planilha_factory: PlanilhaFactory | None = None) -> str:
+    exigir_efeito(Efeito.WHATSAPP)
     msg = canal.interpretar_webhook(corpo)
     if msg is None:
         return "ignorado:evento"
@@ -148,16 +154,16 @@ def processar(corpo: dict, s: Session, canal: Canal, ia: ProvedorIA | None, cfg:
         if resposta_restrita:
             log.error("falha ao enviar resposta restrita")
         else:
-            log.exception("falha ao processar mensagem %s", msg.wa_id)
+            log.error("falha ao processar mensagem: %s", descrever_falha(e))
         s.rollback()
         execucao.status = "erro"
-        execucao.erro = "falha ao enviar resposta restrita" if resposta_restrita else repr(e)[:2000]
+        execucao.erro = "falha ao enviar resposta restrita" if resposta_restrita else descrever_falha(e)
         s.add(execucao)
         s.commit()
         try:
             enviar(s, canal, msg.chat_id, "⚠️ Opa, deu um problema com essa mensagem. Já anotei aqui pra corrigir. Pode tentar de novo?")
         except Exception:  # noqa: BLE001
-            log.exception("falha ao enviar aviso de erro")
+            log.error("falha ao enviar aviso de erro")
         return "erro"
 
 

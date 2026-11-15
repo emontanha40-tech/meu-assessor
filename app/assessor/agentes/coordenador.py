@@ -307,6 +307,45 @@ def _comando_nomeacoes(texto: str, ctx: Contexto) -> Resultado | None:
     return Resultado("nomeacoes", nomeacoes.texto_distrito(quadros), "membros")
 
 
+def _comando_comissao_intencional(texto: str, ctx: Contexto, envia_arquivo: bool = True) -> Resultado | None:
+    """"comissão intencional de Sertaneja", "... de março", "... em PDF", "comissão intencional": a pauta da
+    Comissão Intencional já preenchida com o que o assessor tem (sem IA)."""
+    from assessor.models import Igreja
+    from assessor.pastoral import comissao_intencional as ci
+    from assessor.relatorios import pdf
+    if ctx.s is None or (p := ci.entender(texto)) is None:
+        return None
+    hoje = ctx.agora.date()
+    exemplo = ctx.s.scalar(select(Igreja.nome).order_by(Igreja.nome).limit(1)) or "Central"
+    # a igreja citada (nome, palavra do nome ou apelido) decide de quem são os dados: só daquela igreja
+    igreja, ambigua = liderancas.igreja_da_frase(ctx.s, p["onde"] or texto)
+    if ambigua:
+        return Resultado("comissao_intencional", "Citou mais de uma igreja. Peça uma por vez, por exemplo: "
+                                                 f"*comissão intencional de {exemplo}*.")
+    if igreja is None and p["onde"]:
+        return Resultado("comissao_intencional", "Não achei essa igreja. Ex.: *comissão intencional de "
+                                                 f"{exemplo}* ou *comissão intencional*.")
+    if igreja is not None:
+        d = ci.dados_pauta(ctx.s, igreja, hoje, p["mes"], p["todas"])
+        if p["pdf"]:
+            if not envia_arquivo:
+                return Resultado("somente_leitura", "Por aqui eu não envio arquivos: baixe o PDF no app (aba "
+                                                    "Comissão Intencional) ou peça pelo WhatsApp do Meu Assessor.")
+            if ctx.enviar_arquivo is None:
+                return Resultado("comissao_intencional", "Não consigo enviar arquivos agora: o WhatsApp não está "
+                                                         "disponível.")
+            nome = normalizar(igreja.nome).replace(" ", "-")
+            ctx.enviar_arquivo(pdf.pdf_comissao_intencional(d), f"comissao-intencional-{nome}.pdf",
+                               f"Comissão Intencional — {igreja.nome}")
+            return Resultado("comissao_intencional", "📄 Pronto: a pauta da Comissão Intencional está no PDF acima, "
+                                                     "com espaço para a comissão escrever. Traz nomes dos Novos na "
+                                                     "Fé: documento interno.", "membros")
+        return Resultado("comissao_intencional", ci.texto_pauta(d), "membros")
+    pautas = [ci.dados_pauta(ctx.s, i, hoje, p["mes"], p["todas"])
+              for i in ctx.s.scalars(select(Igreja).order_by(Igreja.nome))]
+    return Resultado("comissao_intencional", ci.texto_distrito(pautas), "membros")
+
+
 def _comando_alertas(texto: str, ctx: Contexto) -> Resultado | None:
     """"alertas", "alertas de Sertaneja", "desligar alerta de queda", "ligar todos os alertas" (sem IA)."""
     t = normalizar(texto).strip(" !.")
@@ -346,9 +385,11 @@ def _comando_automacao(t: str, ctx: Contexto) -> Resultado | None:
     return None
 
 
-def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Resultado:
+def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "", somente_leitura: bool = False) -> Resultado:
     if isinstance(ctx, str):
         ctx = Contexto(status=ctx)
+    if somente_leitura:  # canais sem ações (Assessor Voice, app): o MESMO coordenador, sem nada que altere dados
+        return _coordenar_leitura(texto, ia, ctx)
     t = comandos.normalizar(texto)
     # um PDF esperando o tipo vem antes dos atalhos: "itinerário" aqui é resposta, não consulta
     if ctx.s is not None and (pdf := _resposta_tipo_pdf(texto, ctx)) is not None:
@@ -382,6 +423,8 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
             return r
         if (r := _comando_nomeacoes(texto, ctx)) is not None:  # quadro da comissão de nomeações (sem IA)
             return r
+        if (r := _comando_comissao_intencional(texto, ctx)) is not None:  # pauta da comissão intencional (sem IA)
+            return r
         # itinerário ("meu itinerário de novembro", "roteiro da semana que vem"): só o período pedido, sem IA
         if (r := itinerario.responder(texto, ctx)) is not None:
             return r
@@ -401,6 +444,51 @@ def coordenar(texto: str, ia: ProvedorIA | None, ctx: Contexto | str = "") -> Re
     if ctx.s is not None and (r := cerebro.responder(texto, ctx, legado=lambda t: _legado(t, ia, ctx))) is not None:
         return r
     return _legado(texto, ia, ctx)
+
+
+# ---------------- perfil SOMENTE LEITURA (Meu Assessor unificado, fase 1: Voice e app pela API /api/v1/assistente) -------------
+# Mesmos atalhos, agentes, ferramentas e cérebro do WhatsApp; fica de fora tudo o que altera dados ou envia algo:
+# enviar/pular/usar/mudar aniversários, validar/ignorar eventos, automações, ligar/desligar alertas, rotina, pausas,
+# PDF pendente, relatório em arquivo, confirmações pendentes ("sim" pela voz nunca confirma ação do WhatsApp) e a
+# ferramenta "acao" do cérebro. Sem cérebro disponível NÃO cai no caminho antigo (que mistura ações): diz que não há IA.
+ATALHOS_LEITURA = {"ajuda", "status", "conectar_agenda", "resumo", "agenda_anp", "calendario_eventos", "meu_itinerario",
+                   "aniversariantes_semana", "pausas_rotina", "estudos", "visitas_mes", "relatorio_mes", "custo_ia",
+                   "automacoes", "indicadores_oficiais"}
+ATALHOS_ALTERAM = {"rotina", "revisar_anp", "pausar_rotina"}
+MSG_SO_LEITURA = ("Por aqui eu só consulto: não altero, não envio e não confirmo nada. Para isso, peça pelo WhatsApp "
+                  "do Meu Assessor.")
+MSG_SEM_CEREBRO = ("Não consegui responder agora: a inteligência do Meu Assessor (a mesma do WhatsApp) não está "
+                   "disponível. Pode ser falta da chave da IA, o teto do mês ou uma falha da API. Não vou chutar.")
+
+
+def _coordenar_leitura(texto: str, ia: ProvedorIA | None, ctx: Contexto) -> Resultado:
+    t = comandos.normalizar(texto)
+    for nome, frases in ATALHOS.items():
+        if t in frases:
+            if nome in ATALHOS_LEITURA:
+                return _atalho(nome, ctx)
+            if nome in ATALHOS_ALTERAM:
+                return Resultado("somente_leitura", MSG_SO_LEITURA)
+            break  # "aniversariantes" prepara envio no WhatsApp: aqui a pergunta segue para o cérebro (só consulta)
+    if (r := _comando_manual(texto, ia, ctx.s)) is not None:
+        return r
+    if ctx.s is None:
+        return Resultado("indisponivel", MSG_SEM_CEREBRO)
+    sem_acento = comandos._sem_acento(t)
+    if (RE_ENVIAR.match(t) or RE_PULAR.match(t) or RE_USAR.match(t) or RE_VALIDAR.match(t) or RE_IGNORAR.match(t)
+            or RE_MUDAR.match(re.sub(r"^\s*(meu\s+)?assessor[\s,:!.-]*", "", texto, flags=re.IGNORECASE))
+            or RE_PAUSAR_AUTO.match(sem_acento) or RE_REEXECUTAR.match(sem_acento)
+            or RE_MUDAR_ALERTA.match(comandos.normalizar(texto).strip(" !."))):
+        return Resultado("somente_leitura", MSG_SO_LEITURA)
+    for consulta in (_comando_alertas, _comando_nomeacoes,
+                     lambda t, c: _comando_comissao_intencional(t, c, envia_arquivo=False), itinerario.responder):
+        if (r := consulta(texto, ctx)) is not None:
+            return r
+    if (lideranca := liderancas.responder(ctx.s, texto)) is not None:
+        return Resultado("pastoral", lideranca, "membros")
+    if (r := cerebro.responder(texto, ctx, legado=None)) is not None:  # legado=None: sem a ferramenta de ações
+        return r
+    return Resultado("indisponivel", MSG_SEM_CEREBRO)
 
 
 def _legado(texto: str, ia: ProvedorIA | None, ctx: Contexto) -> Resultado:
@@ -459,8 +547,8 @@ def _resposta_tipo_pdf(texto: str, ctx: Contexto, tipo: str | None = None) -> Re
                                           "um *comprovante*?")
         return None  # "não" e outras mensagens seguem o caminho normal
     if tipo == "comprovante":  # PDF de nota, boleto pago ou comprovante do banco: lê e pergunta antes de anotar
-        pend.status = "confirmada"
-        ctx.s.commit()
+        if not confirmacoes.consumir(ctx.s, pend.id, ctx.agora):
+            return Resultado("confirmacao", "Essa confirmação expirou ou já foi respondida.")
         return comprovante.ler_documento(ctx, pend.payload["documento_id"])
     pend.payload = {**pend.payload, "tipo": tipo}
     return _resolver_confirmacao(pend, "sim", ctx)
@@ -528,11 +616,10 @@ def _executar_comando(r: dict, ctx: Contexto, texto: str = "") -> Resultado:
 
 
 def _resolver_confirmacao(pend, resposta: str, ctx: Contexto) -> Resultado:
+    if resposta not in ("sim", "nao"):
+        return Resultado("confirmacao", "Responda *sim* ou *não* para esta confirmação.")
+    if not confirmacoes.consumir(ctx.s, pend.id, ctx.agora, "recusada" if resposta == "nao" else "confirmada"):
+        return Resultado("confirmacao", "Essa confirmação expirou ou já foi respondida.")
     if resposta == "nao":
-        pend.status = "recusada"
-        ctx.s.commit()
         return Resultado("confirmacao", "Beleza, não fiz nada.")
-    # marca antes de executar: um "sim" repetido durante uma execução longa (PDF) não roda duas vezes
-    pend.status = "confirmada"
-    ctx.s.commit()
     return Resultado("confirmacao", EXECUTORES[pend.acao](ctx, pend.payload), pend.acao)

@@ -8,6 +8,8 @@ responde curto para o WhatsApp. Regras que não mudam:
 - teto de gasto por mês (TETO_IA_USD_MES): acima dele, o cérebro pausa e volta o caminho antigo;
 - qualquer falha na API devolve None: o pastor nunca fica sem resposta.
 """
+
+from assessor.politica_operacional import Efeito, exigir_efeito
 import json
 import logging
 from datetime import timedelta
@@ -109,6 +111,7 @@ passos em até 3 itens."""}
 
 
 def _cliente(chave: str):
+    exigir_efeito(Efeito.IA)
     if fabrica_cliente is not None:
         return fabrica_cliente(chave)
     return anthropic.Anthropic(api_key=chave, timeout=120, max_retries=2)
@@ -184,6 +187,7 @@ def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | No
               papel: str | None = None) -> Resultado | None:
     """Resposta do cérebro novo, ou None para seguir o caminho de antes (sem chave, teto, falha).
     `papel`: um especialista de PAPEIS (ex.: "planejamento"), com as mesmas ferramentas e regras."""
+    exigir_efeito(Efeito.IA)
     cfg = get_settings()
     if not cfg.anthropic_api_key or ctx.s is None or not dentro_do_teto(ctx, cfg.teto_ia_usd_mes):
         return None
