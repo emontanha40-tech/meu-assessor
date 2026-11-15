@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "projeto": "meu-assessor",
+  "registros": [
+    {
+      "data": "2026-11-07",
+      "versoes": {
+        "python": "3.13.17",
+        "sistema": "27.2"
+      },
+      "assinaturas": {
+        "politica": "771aa1c5aa9fc5164b5177e912cacbbac06ccec9e87f3915aa4dad7e04a8134e",
+        "perfil": "4f5ddd4c36a91df6e4e3fda49e83c9315de2e04080813a53fd3681334d9c98c1",
+        "classificador": "f4f20869a4ddff3c38ffad1ba72e2e7fb08dba2b2b372af05d0944dcf495cb89"
+      },
+      "condicoes": [
+        "mesmo_executor",
+        "mesmas_versoes",
+        "mesmas_assinaturas",
+        "contexto_validado"
+      ],
+      "id": "GM-SBX-001",
+      "natureza": "hipotese",
+      "causa": "sandbox_herdado_nao_comprovado",
+      "solucao": "nenhuma_correcao_do_sandbox",
+      "evidencia": "diagnostico_sanitizado",
+      "resultado": "bloqueado",
+      "executados": 1,
+      "ignorados": 0,
+      "riscos": [
+        "causa_nao_comprovada",
+        "kernel_nao_homologado"
+      ]
+    },
+    {
+      "data": "2026-11-07",
+      "versoes": {
+        "python": "3.13.17",
+        "sistema": "27.2"
+      },
+      "assinaturas": {
+        "politica": "771aa1c5aa9fc5164b5177e912cacbbac06ccec9e87f3915aa4dad7e04a8134e",
+        "perfil": "4f5ddd4c36a91df6e4e3fda49e83c9315de2e04080813a53fd3681334d9c98c1",
+        "classificador": "f4f20869a4ddff3c38ffad1ba72e2e7fb08dba2b2b372af05d0944dcf495cb89"
+      },
+      "condicoes": [
+        "mesmo_executor",
+        "mesmas_versoes",
+        "mesmas_assinaturas",
+        "contexto_validado"
+      ],
+      "id": "GM-DIAG-001",
+      "natureza": "comprovada",
+      "causa": "classificador_agregava_etapas",
+      "solucao": "diagnostico_por_linha",
+      "evidencia": "regressao_protegida",
+      "resultado": "historico_aprovado",
+      "executados": 75,
+      "ignorados": 0,
+      "riscos": [
+        "kernel_nao_homologado",
+        "sem_permissoes_adicionais"
+      ]
+    }
+  ]
+}

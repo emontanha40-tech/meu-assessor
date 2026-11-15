@@ -1,0 +1,21 @@
+#!/bin/sh
+# Examina referências de DESTINO recebidas pelo protocolo pre-push do Git.
+# Não conecta ao remoto e não modifica referências ou arquivos.
+while IFS=' ' read -r origem hash_origem destino hash_destino extra; do
+    if [ -z "$origem" ] || [ -z "$hash_origem" ] || [ -z "$destino" ] || [ -z "$hash_destino" ] || [ -n "$extra" ]; then
+        printf '%s\n' 'MA BLOQUEADO: entrada pre-push inválida.' >&2
+        exit 2
+    fi
+    case "$destino" in
+        refs/heads/main|refs/heads/master)
+            printf '%s\n' "MA BLOQUEADO: atualização ou exclusão da branch principal ($destino)." >&2
+            exit 2
+            ;;
+        refs/*) ;;
+        *)
+            printf '%s\n' 'MA BLOQUEADO: referência de destino inválida.' >&2
+            exit 2
+            ;;
+    esac
+done
+exit 0

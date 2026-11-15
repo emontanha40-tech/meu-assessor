@@ -1,0 +1,7 @@
+{
+  "projeto": "Meu Assessor",
+  "ambientes": ["desenvolvimento", "testes", "homologacao", "producao"],
+  "ambientes_operacionais": ["desenvolvimento", "testes"],
+  "push_habilitado": false,
+  "destinos_bloqueados_pelo_hook": ["refs/heads/main", "refs/heads/master"]
+}

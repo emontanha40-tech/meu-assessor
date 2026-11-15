@@ -1,0 +1,17 @@
+--- a/scripts/ma.py
++++ b/scripts/ma.py
+@@ -288,11 +288,13 @@
+                 raise Bloqueio('Docker permite somente versao; Compose, volumes e daemon bloqueados')
+             return subprocess.run([cfg['docker'], '--version'], env=ambiente_limpo()).returncode
+         if args.operacao == 'testes':
+-            if args.ambiente != 'testes' or args.acao not in ('protecao', 'python314'):
++            if args.ambiente != 'testes' or args.acao not in ('protecao', 'python314', 'matrix-dg'):
+                 raise Bloqueio('testes exigem ambiente testes e suíte explícita')
+             env = ambiente_limpo()
+             if args.acao == 'protecao':
+                 comando = [cfg['python'], '-B', '-m', 'unittest', 'discover', '-s', str(RAIZ / 'tests/protecao'), '-v']
++            elif args.acao == 'matrix-dg':
++                comando = [cfg['python'], '-B', str(RAIZ / 'scripts/testar-matrix-dg.py')]
+             else:
+                 # O roteiro existente cria seus próprios containers; não usa Compose nem .env.
+                 # Docker local fixo, sem contexto remoto ou credenciais herdadas.

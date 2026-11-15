@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "MA — Diagnóstico Seguro",
+      "type": "process",
+      "command": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+      "args": ["-B", "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/scripts/ma.py", "--ambiente", "desenvolvimento", "diagnostico"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    },
+    {
+      "label": "MA — Desenvolvimento",
+      "type": "process",
+      "command": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+      "args": ["-B", "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/scripts/ma.py", "--ambiente", "desenvolvimento", "desenvolvimento"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    },
+    {
+      "label": "MA — Testes Isolados",
+      "type": "process",
+      "command": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+      "args": ["-B", "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/scripts/ma.py", "--ambiente", "testes", "testes", "protecao"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    },
+    {
+      "label": "MA — Verificação Git",
+      "type": "process",
+      "command": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+      "args": ["-B", "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/scripts/ma.py", "--ambiente", "desenvolvimento", "git", "status"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    },
+    {
+      "label": "MA — Validação de Ambiente",
+      "type": "process",
+      "command": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+      "args": ["-B", "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/scripts/ma.py", "--ambiente", "desenvolvimento", "validar"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "problemMatcher": []
+    }
+  ]
+}
