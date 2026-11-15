@@ -1,0 +1,38 @@
+# IMPLANTAÇÃO da unidade v4 (Pastor One integrado, 15/11/2026). PREPARADO E ENSAIADO, NÃO EXECUTADO.
+# Só vale com a autorização final do pastor, em janela marcada, depois do checklist de docs/atualizacao-producao-v4.md:
+#   docker compose -f docker-compose.yml -f docker-compose.unificado-v4.yml up -d --no-deps app
+# Mesma imagem de hoje (rollback-20261105), sem build e sem baixar nada. Monta, só para leitura, a unidade v4
+# (~/meu-assessor-implantacao/unificado-v4, 188 arquivos, MANIFESTO.v4.sha256). Migrações: IGUAIS às da v3 (nada muda no banco).
+# --no-deps é obrigatório: só o contêiner "app" é recriado (Postgres, Redis, Evolution e backup ficam como estão).
+# Voltar (é a configuração de HOJE): docker compose -f docker-compose.yml -f docker-compose.unificado-v3.yml up -d --no-deps app
+services:
+  app:
+    image: meu-assessor-app:rollback-20261105
+    build: !reset null
+    pull_policy: never
+    environment:
+      # A v4 traz a política operacional: sem estas linhas, WhatsApp, IA e agendador nascem DESLIGADOS (provado no ensaio:
+      # webhook 503 e "agendador desabilitado"). Com elas, tudo funciona como hoje (ensaio: webhook 401, agendador iniciado).
+      MODO_OPERACIONAL: producao
+      AGENDADOR_HABILITADO: "true"
+      WHATSAPP_HABILITADO: "true"
+      OAUTH_HABILITADO: "true"
+      IA_HABILITADA: "true"
+      INTEGRACOES_EXTERNAS_HABILITADAS: "true"
+      ROTINAS_AUTOMATICAS_HABILITADAS: "true"
+      # Motores do cérebro: NÃO mudam nesta atualização (padrão "claude", como hoje). O ChatGPT só entra depois de o pastor
+      # aprovar o orçamento: CEREBRO_MOTORES=openai,local,claude e TETO_OPENAI_USD_MES=<valor>.
+    volumes: !override
+      - type: bind
+        source: ${HOME}/meu-assessor-implantacao/unificado-v4/app
+        target: /app
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./app/dados
+        target: /app/dados
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./app/credenciais
+        target: /app/credenciais
+        bind: {create_host_path: false}
