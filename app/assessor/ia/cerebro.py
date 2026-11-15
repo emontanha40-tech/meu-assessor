@@ -1,4 +1,11 @@
-"""Cérebro novo do Meu Assessor (etapa H2): Claude com a caixa de ferramentas (`ia/ferramentas.py`).
+"""Cérebro do Meu Assessor: UM só cérebro (mesmas ferramentas, regras e teto) com motores trocáveis.
+
+Motores (CEREBRO_MOTORES, em ordem de preferência; regra do pastor, 15/11/2026): "openai" (ChatGPT, preferencial),
+"local" (Ollama no Mac, custo zero, só perguntas simples) e "claude" (alternativa, sujeita a custo autorizado). Se um
+motor não estiver disponível (sem chave, sem teto, teto atingido, falha), tenta o próximo. Nenhum motor pago roda sem
+teto: o ChatGPT só liga com TETO_OPENAI_USD_MES > 0, e TETO_IA_USD_MES limita a soma de todas as IAs.
+
+Abaixo, a descrição original do cérebro (etapa H2): a caixa de ferramentas é `ia/ferramentas.py`.
 
 Entende qualquer pedido em linguagem livre (texto ou áudio transcrito), escolhe as consultas, cruza os dados e
 responde curto para o WhatsApp. Regras que não mudam:
@@ -18,6 +25,7 @@ from decimal import Decimal
 from typing import Callable
 
 import anthropic
+import httpx
 from sqlalchemy import select
 
 from assessor.agentes import comandos
@@ -31,6 +39,9 @@ log = logging.getLogger("assessor")
 MAX_VOLTAS = 8  # rodadas de ferramentas por pergunta
 BETAS = ["server-side-fallback-2026-07-01"]  # se o modelo recusar por segurança, a API tenta outro na hora
 fabrica_cliente: Callable[[str], object] | None = None  # os testes trocam por um cliente simulado
+# Motores compatíveis com a API da OpenAI (ChatGPT e Ollama local): os testes trocam o POST por um simulado.
+post_compat: Callable[..., object] | None = None
+MOTORES = ("openai", "local", "claude")
 
 SISTEMA = """Você é o Meu Assessor, assistente pastoral pelo WhatsApp do {pastor}, pastor do distrito de \
 {distrito} — {associacao}, Igreja Adventista do Sétimo Dia. Você conversa com ele num grupo de WhatsApp e responde \
@@ -183,14 +194,57 @@ def dentro_do_teto(ctx: Contexto, teto: float) -> bool:
     return True
 
 
+def simples(texto: str, papel: str | None) -> bool:
+    """Pergunta curta e direta (consulta estruturada): pode ir para a IA local. Planejamento, Manual e textos longos,
+    não."""
+    t = texto.lower()
+    return (papel is None and len(texto) <= 160
+            and not any(p in t for p in ("plano", "planej", "manual", "sermão", "sermao", "estudo bíblico",
+                                         "itinerário", "itinerario", "proponha", "simule", "simulação")))
+
+
+def motores_disponiveis(cfg, ctx: Contexto, texto: str = "", papel: str | None = None) -> list[str]:
+    """Os motores que podem responder AGORA, na ordem do CEREBRO_MOTORES."""
+    pedidos = [m.strip().lower() for m in (cfg.cerebro_motores or "").split(",") if m.strip().lower() in MOTORES]
+    prontos = []
+    for m in dict.fromkeys(pedidos):
+        if m == "openai":
+            if not cfg.openai_api_key or cfg.teto_openai_usd_mes <= 0:
+                continue  # sem teto definido o ChatGPT não roda (nenhuma cobrança sem limite)
+            if custos.calcular_openai(cfg.cerebro_openai_modelo, 1, 1) is None:
+                log.warning("modelo %s sem preço na tabela: o teto não teria como contar; ChatGPT fica desligado",
+                            cfg.cerebro_openai_modelo)
+                continue
+            if ctx.s is not None and custos.gasto_do_mes(ctx.s, ctx.agora, "gpt-") >= cfg.teto_openai_usd_mes:
+                _avisar_uma_vez(ctx, "aviso_teto_openai", f"⚠️ O ChatGPT chegou ao teto do mês (US$ "
+                                f"{cfg.teto_openai_usd_mes:.0f}). Sigo com o próximo motor até o mês virar.")
+                continue
+        elif m == "local":
+            if not cfg.local_url or (cfg.local_so_simples and not simples(texto, papel)):
+                continue
+        elif m == "claude" and not cfg.anthropic_api_key:
+            continue
+        prontos.append(m)
+    return prontos
+
+
 def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | None = None,
               papel: str | None = None) -> Resultado | None:
-    """Resposta do cérebro novo, ou None para seguir o caminho de antes (sem chave, teto, falha).
+    """Resposta do cérebro, ou None para seguir o caminho de antes (nenhum motor, teto, falha).
     `papel`: um especialista de PAPEIS (ex.: "planejamento"), com as mesmas ferramentas e regras."""
     exigir_efeito(Efeito.IA)
     cfg = get_settings()
-    if not cfg.anthropic_api_key or ctx.s is None or not dentro_do_teto(ctx, cfg.teto_ia_usd_mes):
+    if ctx.s is None or not dentro_do_teto(ctx, cfg.teto_ia_usd_mes):
         return None
+    for motor in motores_disponiveis(cfg, ctx, texto, papel):
+        r = (_responder_claude(texto, ctx, legado, papel, cfg) if motor == "claude"
+             else _responder_compat(motor, texto, ctx, legado, papel, cfg))
+        if r is not None:
+            return r
+    return None
+
+
+def _responder_claude(texto: str, ctx: Contexto, legado, papel, cfg) -> Resultado | None:
     cliente = _cliente(cfg.anthropic_api_key)
     sistema = [{"type": "text", "text": _sistema(ctx), "cache_control": {"type": "ephemeral"}}]
     if papel:
@@ -238,7 +292,9 @@ def responder(texto: str, ctx: Contexto, legado: Callable[[str], Resultado] | No
         return None
     _registrar_uso(ctx, cfg, uso)
     log.info("cérebro: ferramentas=%s uso=%s", usadas, uso)
-    _anotar_para_ajuste(ctx, cfg, usadas, uso, len(mensagens) // 2 + 1)
+    _anotar_para_ajuste(ctx, cfg, usadas, uso, len(mensagens) // 2 + 1, cfg.claude_modelo,
+                        custos.calcular_claude(cfg.claude_modelo, uso["entrada"], uso["saida"], uso["cache_leitura"],
+                                               uso["cache_escrita"], uso["pesquisas"]))
     texto_final = _texto(resposta)
     if resposta is not None and resposta.stop_reason == "refusal":
         texto_final = "Não consigo ajudar com esse pedido. Se foi engano, me explique de outro jeito."
@@ -276,14 +332,13 @@ def _somar_uso(uso: dict, resposta) -> None:
     uso["pesquisas"] += (getattr(stu, "web_search_requests", 0) or 0) if stu else 0
 
 
-def _anotar_para_ajuste(ctx: Contexto, cfg, usadas: list[str], uso: dict, voltas: int) -> None:
+def _anotar_para_ajuste(ctx: Contexto, cfg, usadas: list[str], uso: dict, voltas: int, modelo: str = "",
+                        custo=None) -> None:
     """Uma linha por resposta em app/dados/uso_cerebro.jsonl (fora do Git), para o modo adaptativo que vem depois
     das 3 semanas de uso (decisão do pastor, 27/10/2026): só números e nomes de ferramentas, nunca o texto."""
     try:
-        custo = custos.calcular_claude(cfg.claude_modelo, uso["entrada"], uso["saida"], uso["cache_leitura"],
-                                       uso["cache_escrita"], uso["pesquisas"])
         linha = {"quando": ctx.agora.isoformat(), "mensagem_id": ctx.mensagem_id, "origem": ctx.origem,
-                 "modelo": cfg.claude_modelo, "esforco": cfg.claude_esforco, "ferramentas": usadas, "voltas": voltas,
+                 "modelo": modelo or cfg.claude_modelo, "esforco": cfg.claude_esforco, "ferramentas": usadas, "voltas": voltas,
                  **uso, "custo_usd": float(custo or 0)}
         pasta = Path(cfg.dados_dir)
         pasta.mkdir(parents=True, exist_ok=True)
@@ -302,6 +357,104 @@ def _registrar_uso(ctx: Contexto, cfg, uso: dict) -> None:
     try:
         ctx.s.add(UsoIA(quando=ctx.agora, modelo=cfg.claude_modelo[:40], operacao="cerebro",
                         tokens_entrada=uso["entrada"] + uso["cache_leitura"] + uso["cache_escrita"],
+                        tokens_saida=uso["saida"], segundos_audio=0,
+                        custo_usd=custo if custo is not None else Decimal(0)))
+        ctx.s.commit()
+    except Exception:  # noqa: BLE001
+        ctx.s.rollback()
+        log.exception("não consegui registrar o uso do cérebro")
+
+
+# ---------------- motores compatíveis com a API da OpenAI: ChatGPT (pago, com teto) e Ollama local (custo zero) -------
+FORMATO_COMPAT = ("\n\nFormato: responda em português do Brasil, curto e organizado (blocos com linha em branco, um item "
+                  "por linha com \"•\", *negrito* com um asterisco). Use as ferramentas para qualquer dado do distrito; "
+                  "nunca invente números.")
+
+
+def _ferramentas_compat(cfg, ctx: Contexto, permitir_acoes: bool) -> list[dict]:
+    """As MESMAS ferramentas do cérebro no formato de funções da OpenAI (a pesquisa na web do Claude fica de fora)."""
+    return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""),
+                                              "parameters": t.get("input_schema") or {"type": "object", "properties": {}}}}
+            for t in _ferramentas(cfg, ctx, permitir_acoes) if "input_schema" in t]
+
+
+def _post(url: str, headers: dict, corpo: dict, timeout: float):
+    if post_compat is not None:
+        return post_compat(url, headers=headers, json=corpo, timeout=timeout)
+    return httpx.post(url, headers=headers, json=corpo, timeout=timeout)
+
+
+def _limpar(texto: str) -> str:
+    """Modelos locais (Qwen3) podem mandar o raciocínio entre <think>…</think>: nunca vai ao pastor."""
+    import re
+    return re.sub(r"<think>.*?</think>", "", texto or "", flags=re.S).strip()
+
+
+def _responder_compat(motor: str, texto: str, ctx: Contexto, legado, papel, cfg) -> Resultado | None:
+    if motor == "openai":
+        url, modelo, headers, timeout = ("https://api.openai.com/v1", cfg.cerebro_openai_modelo,
+                                         {"Authorization": f"Bearer {cfg.openai_api_key}"}, 120)
+    else:
+        url, modelo, headers, timeout = cfg.local_url.rstrip("/"), cfg.local_modelo, {}, 180
+    sistema = _sistema(ctx) + (("\n\n" + PAPEIS[papel]) if papel else "") + FORMATO_COMPAT
+    tools = _ferramentas_compat(cfg, ctx, legado is not None)
+    mensagens: list[dict] = [{"role": "system", "content": sistema}, {"role": "user", "content": _pedido(ctx, texto)}]
+    diretos: list[str] = []
+    restrito = False
+    uso = {"entrada": 0, "saida": 0, "cache_leitura": 0, "cache_escrita": 0, "pesquisas": 0}
+    usadas: list[str] = []
+    final = ""
+    try:
+        for _ in range(MAX_VOLTAS):
+            corpo = {"model": modelo, "messages": mensagens, "tools": tools, "tool_choice": "auto"}
+            r = _post(f"{url}/chat/completions", headers, corpo, timeout)
+            r.raise_for_status()
+            d = r.json()
+            u = d.get("usage") or {}
+            cache = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+            uso["entrada"] += int(u.get("prompt_tokens") or 0) - cache
+            uso["cache_leitura"] += cache
+            uso["saida"] += int(u.get("completion_tokens") or 0)
+            msg = d["choices"][0]["message"]
+            chamadas = msg.get("tool_calls") or []
+            if not chamadas:
+                final = _limpar(msg.get("content") or "")
+                break
+            mensagens.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": chamadas})
+            for c in chamadas:
+                nome = c["function"]["name"]
+                try:
+                    args = json.loads(c["function"].get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                usadas.append(nome)
+                res = _acao(args, legado) if nome == "acao" else ferramentas.executar(ctx, nome, args)
+                if res.para_pastor:
+                    diretos.append(res.para_pastor)
+                restrito = restrito or res.restrito
+                mensagens.append({"role": "tool", "tool_call_id": c["id"], "content": res.para_ia})
+    except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
+        log.warning("cérebro (%s) falhou; tentando o próximo motor", motor)
+        _registrar_uso_compat(ctx, motor, modelo, uso)
+        if diretos:
+            return Resultado("ia", "\n\n".join(diretos), "cerebro", restrito=restrito)
+        return None
+    _registrar_uso_compat(ctx, motor, modelo, uso)
+    custo = custos.calcular_openai(modelo, uso["entrada"], uso["saida"], uso["cache_leitura"]) if motor == "openai" else 0
+    _anotar_para_ajuste(ctx, cfg, usadas, uso, len(mensagens) // 2, modelo if motor == "openai" else f"local:{modelo}", custo)
+    if not final and not diretos:
+        return None  # resposta vazia: o próximo motor tenta
+    return Resultado("ia", "\n\n".join(diretos + ([final] if final else [])), "cerebro", restrito=restrito)
+
+
+def _registrar_uso_compat(ctx: Contexto, motor: str, modelo: str, uso: dict) -> None:
+    if not any(uso.values()):
+        return
+    custo = (custos.calcular_openai(modelo, uso["entrada"], uso["saida"], uso["cache_leitura"]) if motor == "openai"
+             else Decimal(0))
+    try:
+        ctx.s.add(UsoIA(quando=ctx.agora, modelo=(modelo if motor == "openai" else f"local:{modelo}")[:40],
+                        operacao="cerebro", tokens_entrada=uso["entrada"] + uso["cache_leitura"],
                         tokens_saida=uso["saida"], segundos_audio=0,
                         custo_usd=custo if custo is not None else Decimal(0)))
         ctx.s.commit()

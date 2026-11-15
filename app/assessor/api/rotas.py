@@ -518,9 +518,9 @@ def planejador_perguntar(p: PerguntaPlanejador, _=Depends(sessao_valida), s: Ses
     ctx = Contexto(s=s, agenda=agenda_factory(s), agora=agora(), historico=historico, permitir_restritas=False)
     r = cerebro.responder(pergunta[:2000], ctx, legado=None, papel="planejamento")
     if r is None:
-        return {"resposta": "O Assessor de Planejamento precisa da IA (Claude), que não está disponível agora: falta a "
-                            "chave ANTHROPIC_API_KEY, a IA chegou ao teto do mês ou a API falhou. Tente de novo mais "
-                            "tarde.", "disponivel": False}
+        return {"resposta": "O Assessor de Planejamento precisa de um motor de IA, e nenhum está disponível agora: "
+                            "falta a chave ou o teto do ChatGPT, a IA chegou ao teto do mês ou a API falhou. Tente de "
+                            "novo mais tarde.", "disponivel": False}
     return {"resposta": r.resposta, "disponivel": True}
 
 
@@ -561,6 +561,132 @@ def assistente_perguntar(p: PerguntaAssistente, se: SessaoApp = Depends(sessao_v
     return {"resposta": r.resposta, "intencao": r.intencao, "agente": r.agente, "restrito": r.restrito,
             "disponivel": r.intencao != "indisponivel", "somente_leitura": True, "restrito_liberado": liberado,
             "origem": "coordenador do Meu Assessor (o mesmo do WhatsApp)", "canal": canal}
+
+
+# ---------------- IA no app (regra do pastor, 15/11/2026): áudio, comandos com confirmação e orçamento ----------------
+
+class Audio(BaseModel):
+    audio: str  # base64 do arquivo gravado no navegador
+    formato: str = "webm"  # webm (Chrome) | mp4/m4a (Safari/iPhone) | ogg | wav
+
+
+FORMATOS_AUDIO = {"webm": "audio.webm", "mp4": "audio.mp4", "m4a": "audio.m4a", "ogg": "audio.ogg", "wav": "audio.wav"}
+MAX_AUDIO_BYTES = 3 * 1024 * 1024  # ~3 min de voz; acima disso, grave em partes
+
+
+@router.post("/transcrever")
+def transcrever_audio(a: Audio, _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    """Transcreve a pergunta falada no app com o MESMO Whisper do WhatsApp. Não guarda o áudio; o texto volta para o
+    pastor conferir antes de perguntar. Custo registrado como toda chamada; respeita o teto geral da IA."""
+    import base64
+    import binascii
+    from assessor.main import obter_ia
+    if a.formato not in FORMATOS_AUDIO:
+        raise HTTPException(422, "formato de áudio não aceito")
+    try:
+        audio = base64.b64decode(a.audio, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(422, "áudio inválido") from None
+    if not 1000 <= len(audio) <= MAX_AUDIO_BYTES:
+        raise HTTPException(413 if len(audio) > MAX_AUDIO_BYTES else 422, "áudio vazio ou longo demais (até ~3 min)")
+    cfg = get_settings()
+    if cfg.teto_ia_usd_mes and custos.gasto_do_mes(s, agora()) >= cfg.teto_ia_usd_mes:
+        raise HTTPException(429, "a IA chegou ao teto do mês")
+    ia = obter_ia()
+    if ia is None:
+        raise HTTPException(503, "transcrição indisponível (IA desligada)")
+    try:
+        texto = ia.transcrever(audio, FORMATOS_AUDIO[a.formato])
+    except Exception:  # noqa: BLE001 — nunca devolve detalhe da API externa
+        raise HTTPException(503, "não consegui transcrever agora") from None
+    return {"texto": texto[:2000]}
+
+
+# Comandos pelo app: DOIS passos. 1) /comando guarda o pedido (só na memória desta sessão, 5 min) e devolve o que
+# será feito; nada é executado. 2) /comando/confirmar executa pelo MESMO coordenador do WhatsApp, sem envio de
+# WhatsApp (canal ausente). Se a ação já tiver confirmação própria (agenda, ensinar…), vem um 2º "confirmar".
+_COMANDOS: dict[int, dict] = {}
+
+
+class Comando(BaseModel):
+    texto: str
+
+
+class ConfirmarComando(BaseModel):
+    token: str
+    resposta: str = "sim"  # sim | nao
+
+
+@router.post("/comando")
+def comando_propor(c: Comando, se: SessaoApp = Depends(sessao_valida)) -> dict:
+    import secrets
+    from datetime import timedelta
+    texto = " ".join(c.texto.split())[:1000]
+    if len(texto) < 3:
+        raise HTTPException(422, "escreva o comando")
+    token = secrets.token_urlsafe(18)
+    _COMANDOS[se.id] = {"token": token, "texto": texto, "expira": agora() + timedelta(minutes=5), "pendencia": None}
+    return {"token": token, "texto": texto, "aviso": "Nada foi feito ainda. Toque em Confirmar para o Meu Assessor "
+            "executar este pedido (o mesmo do WhatsApp, sem enviar mensagens a ninguém)."}
+
+
+@router.post("/comando/confirmar")
+def comando_confirmar(c: ConfirmarComando, se: SessaoApp = Depends(sessao_valida), s: Session = Depends(banco),
+                      agenda_factory=Depends(obter_agenda_factory)) -> dict:
+    import secrets
+    from assessor import confirmacoes
+    from assessor.agentes.coordenador import _resolver_confirmacao, coordenar
+    from assessor.main import obter_ia
+    pend = _COMANDOS.get(se.id)
+    momento = agora()
+    if not pend or not secrets.compare_digest(pend["token"], c.token) or pend["expira"] <= momento:
+        _COMANDOS.pop(se.id, None)
+        raise HTTPException(409, "este pedido expirou ou já foi usado: faça de novo")
+    usuario = s.get(UsuarioApp, se.usuario_id).nome
+    ia = obter_ia()
+    ctx = Contexto(s=s, agenda=agenda_factory(s), agora=momento, ia=ia, origem="texto", canal=None,
+                   permitir_restritas=False)
+    if c.resposta not in ("sim", "nao"):
+        raise HTTPException(422, "resposta: sim ou nao")
+    if pend["pendencia"] is not None:  # 2º passo: a confirmação própria da ação (criada por ESTE pedido)
+        atual = confirmacoes.pendente(s, momento)
+        _COMANDOS.pop(se.id, None)
+        if atual is None or atual.id != pend["pendencia"]:
+            raise HTTPException(409, "essa confirmação expirou ou foi substituída")
+        r = _resolver_confirmacao(atual, c.resposta, ctx)
+        auditoria.registrar(s, "app.comando.confirmacao", "", f"{c.resposta} ({r.intencao})", canal="app", usuario=usuario)
+        return {"resposta": r.resposta, "feito": c.resposta == "sim", "precisa_confirmar": False}
+    if c.resposta == "nao":
+        _COMANDOS.pop(se.id, None)
+        return {"resposta": "Beleza, não fiz nada.", "feito": False, "precisa_confirmar": False}
+    antes = confirmacoes.pendente(s, momento)
+    r = coordenar(pend["texto"], ia, ctx, somente_leitura=False)
+    auditoria.registrar(s, "app.comando", "", f"comando pelo app ({r.intencao})", canal="app", usuario=usuario)
+    depois = confirmacoes.pendente(s, momento)
+    if depois is not None and (antes is None or depois.id != antes.id):
+        token = secrets.token_urlsafe(18)
+        pend.update(token=token, pendencia=depois.id)
+        return {"resposta": r.resposta, "feito": False, "precisa_confirmar": True, "token": token}
+    _COMANDOS.pop(se.id, None)
+    return {"resposta": r.resposta, "feito": True, "precisa_confirmar": False}
+
+
+@router.get("/ia/orcamento")
+def ia_orcamento(_=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    """Motores do cérebro, tetos e gasto do mês por provedor. Só números e nomes; nenhuma chave."""
+    from assessor.agentes.base import Contexto as Ctx
+    from assessor.ia import cerebro
+    cfg = get_settings()
+    momento = agora()
+    ctx = Ctx(s=s, agora=momento)
+    return {"motores_configurados": [m.strip() for m in cfg.cerebro_motores.split(",") if m.strip()],
+            "motores_prontos": cerebro.motores_disponiveis(cfg, ctx, "", None),
+            "modelo_openai": cfg.cerebro_openai_modelo, "modelo_local": cfg.local_modelo,
+            "teto_geral_usd": cfg.teto_ia_usd_mes, "teto_openai_usd": cfg.teto_openai_usd_mes,
+            "gasto_mes_usd": {"total": round(custos.gasto_do_mes(s, momento), 4),
+                              "openai": round(custos.gasto_do_mes(s, momento, "gpt-"), 4),
+                              "claude": round(custos.gasto_do_mes(s, momento, "claude-"), 4), "local": 0.0},
+            "chave_openai": bool(cfg.openai_api_key), "chave_claude": bool(cfg.anthropic_api_key)}
 
 
 @router.get("/alertas")

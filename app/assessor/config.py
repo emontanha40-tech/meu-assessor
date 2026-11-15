@@ -65,6 +65,17 @@ class Settings(BaseSettings):
     claude_esforco: str = "medium"  # low | medium | high (mais alto = pensa mais e custa mais)
     teto_ia_usd_mes: float = 25.0  # acima disso no mês, o cérebro novo pausa e volta o caminho de antes
     ia_pesquisa_web: bool = True  # decisão do pastor (27/10/2026): pode pesquisar na internet
+    # Motores do cérebro, em ordem de preferência (regra do pastor, 15/11/2026: ChatGPT primeiro, IA local para o
+    # simples, Claude só com custo autorizado). Valores: openai, local, claude. O padrão mantém o que já roda hoje.
+    # Para ligar o ChatGPT: CEREBRO_MOTORES=openai,local (e definir TETO_OPENAI_USD_MES > 0).
+    cerebro_motores: str = "claude"
+    cerebro_openai_modelo: str = "gpt-6.1-sol"
+    # Teto do cérebro ChatGPT no mês. 0 = DESLIGADO: nenhuma chamada paga do cérebro sem limite definido.
+    teto_openai_usd_mes: float = 0.0
+    # IA local (Ollama no Mac, compatível com a API da OpenAI): custo zero, os dados não saem do computador.
+    local_url: str = "http://host.docker.internal:11434/v1"
+    local_modelo: str = "qwen3:8b"
+    local_so_simples: bool = True  # só perguntas curtas e diretas; planejamento e Manual vão para o motor principal
     # Cotação do dólar escolhida pelo pastor para mostrar o custo da IA em reais (0 = só em dólar)
     dolar_brl: float = 0.0
 

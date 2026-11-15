@@ -20,7 +20,15 @@ log = logging.getLogger("assessor")
 PRECO_TOKENS = {"gpt-4o-mini": (Decimal("0.15"), Decimal("0.60")), "gpt-4o": (Decimal("2.50"), Decimal("10.00")),
                 "claude-opus-5-5": (Decimal("4.00"), Decimal("20.00")),
                 "claude-sonnet-5-5": (Decimal("2.00"), Decimal("10.00")),
-                "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50"))}
+                "claude-haiku-5-5": (Decimal("0.10"), Decimal("0.50")),
+                # OpenAI, página oficial de preços conferida em 15/11/2026 (tier Standard, contexto até 272K)
+                "gpt-6.1-sol": (Decimal("2.00"), Decimal("10.00")), "gpt-6.1-terra": (Decimal("1.00"), Decimal("5.00")),
+                "gpt-6-luna": (Decimal("0.10"), Decimal("0.50")), "gpt-6-astra": (Decimal("10.00"), Decimal("50.00")),
+                "gpt-5-mini": (Decimal("0.25"), Decimal("2.00")), "gpt-4.1-mini": (Decimal("0.40"), Decimal("1.60"))}
+# OpenAI: entrada em cache por 1 milhão de tokens (desconto automático do prompt repetido)
+PRECO_CACHE_OPENAI = {"gpt-6.1-sol": Decimal("0.10"), "gpt-6.1-terra": Decimal("0.05"), "gpt-6-luna": Decimal("0.01"),
+                      "gpt-6-astra": Decimal("1.00"), "gpt-5-mini": Decimal("0.025"), "gpt-4.1-mini": Decimal("0.10"),
+                      "gpt-4o-mini": Decimal("0.075"), "gpt-4o": Decimal("1.25")}
 # Claude: leitura do cache por 1 milhão de tokens (escrita no cache = 1,25 × a entrada) e cada pesquisa na web
 PRECO_CACHE_LEITURA = {"claude-opus-5-5": Decimal("0.20"), "claude-sonnet-5-5": Decimal("0.20")}
 PRECO_PESQUISA_WEB = Decimal("0.01")  # referência: US$ 10 por mil pesquisas
@@ -50,11 +58,25 @@ def calcular_claude(modelo: str, entrada: int, saida: int, cache_leitura: int = 
             / MILHAO + PRECO_PESQUISA_WEB * pesquisas)
 
 
-def gasto_do_mes(s: Session, agora: datetime | None = None) -> float:
-    """Quanto a IA gastou neste mês (todas as IAs), em dólar."""
+def calcular_openai(modelo: str, entrada: int, saida: int, cache_leitura: int = 0) -> Decimal | None:
+    """Custo de uma resposta da OpenAI. `entrada` já SEM os tokens de cache (que têm preço próprio)."""
+    base = next((m for m in sorted(PRECO_TOKENS, key=len, reverse=True) if modelo.startswith(m)), None)
+    if base is None:
+        return None
+    p_in, p_out = PRECO_TOKENS[base]
+    p_cache = PRECO_CACHE_OPENAI.get(base, p_in)
+    return (p_in * entrada + p_cache * cache_leitura + p_out * saida) / MILHAO
+
+
+def gasto_do_mes(s: Session, agora: datetime | None = None, prefixo: str | None = None) -> float:
+    """Quanto a IA gastou neste mês, em dólar: todas as IAs, ou só os modelos que começam com `prefixo`
+    (ex.: "gpt-" = OpenAI, "claude-" = Anthropic)."""
     agora = agora or datetime.now(FUSO)
     ini = agora.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    return float(s.scalar(select(func.coalesce(func.sum(UsoIA.custo_usd), 0)).where(UsoIA.quando >= ini)) or 0)
+    q = select(func.coalesce(func.sum(UsoIA.custo_usd), 0)).where(UsoIA.quando >= ini)
+    if prefixo:
+        q = q.where(UsoIA.modelo.like(f"{prefixo}%"))
+    return float(s.scalar(q) or 0)
 
 
 def registrar(sessao_factory, modelo: str, operacao: str, tokens_entrada: int = 0, tokens_saida: int = 0,

@@ -192,9 +192,14 @@ def test_api_e_so_leitura():
     # /secretario, /planejador e /fidelidade/pessoa são POST só para o texto (pergunta, nome) ir no corpo, fora do
     # endereço e dos registros do servidor; não alteram dados (o planejador só propõe: sem a ferramenta de ações)
     # /assistente (Meu Assessor unificado) é o coordenador do WhatsApp no perfil SOMENTE LEITURA: sem ações nem envios
-    assert sorted(escrita) == [("/api/v1/assistente", "POST"), ("/api/v1/confirmar", "POST"), ("/api/v1/entrar", "POST"),
-                               ("/api/v1/fidelidade/pessoa", "POST"), ("/api/v1/planejador", "POST"),
-                               ("/api/v1/sair", "POST"), ("/api/v1/secretario", "POST")]
+    # /transcrever (15/11/2026): o áudio vai no corpo e volta só o texto; não guarda nada nem altera dados.
+    # /comando e /comando/confirmar (15/11/2026, autorizado pelo pastor): as ÚNICAS rotas que alteram dados, sempre
+    # em dois passos (propor → confirmar, com uso único) e sem envio de WhatsApp; ver tests/test_api_ia.py.
+    assert sorted(escrita) == [("/api/v1/assistente", "POST"), ("/api/v1/comando", "POST"),
+                               ("/api/v1/comando/confirmar", "POST"), ("/api/v1/confirmar", "POST"),
+                               ("/api/v1/entrar", "POST"), ("/api/v1/fidelidade/pessoa", "POST"),
+                               ("/api/v1/planejador", "POST"), ("/api/v1/sair", "POST"), ("/api/v1/secretario", "POST"),
+                               ("/api/v1/transcrever", "POST")]
 
 
 # ---------------- o pastor cria o próprio acesso ----------------

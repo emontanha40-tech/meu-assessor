@@ -175,7 +175,7 @@ def test_api_planejador_sem_ia_avisa_e_com_ia_responde(cliente, segredo, fabrica
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     get_settings.cache_clear()
     r = cliente.post("/api/v1/planejador", json={"pergunta": "plano de 2027"}).json()
-    assert r["disponivel"] is False and "ANTHROPIC_API_KEY" in r["resposta"]
+    assert r["disponivel"] is False and "nenhum está disponível" in r["resposta"]
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-de-teste")
     get_settings.cache_clear()
