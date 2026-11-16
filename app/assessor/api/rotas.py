@@ -26,7 +26,7 @@ from assessor.indicadores import leituras, lembrete, painel
 from assessor.indicadores.catalogo import CATALOGO
 from assessor.models import Igreja, SessaoApp, UsuarioApp
 from assessor.mordomia import fidelidade
-from assessor.pastoral import aniversarios, escola_sabatina
+from assessor.pastoral import aniversarios, escola_sabatina, novos_na_fe
 from assessor.planejamento import consulta as planejamento
 from assessor.relatorios import pdf
 
@@ -320,6 +320,18 @@ def aniversarios_mes(mes: int, igreja_id: int | None = None, _=Depends(sessao_va
     if not 1 <= mes <= 12:
         raise HTTPException(422, "mês de 1 a 12")
     return membros.dados_aniversarios_mes(s, mes, agora().year, _igreja(s, igreja_id).id if igreja_id else None)
+
+
+@router.get("/novos-na-fe")
+def novos_na_fe_rota(igreja_id: int | None = None, meses: int = novos_na_fe.JANELA_MESES, classificacao: str = "",
+                     _=Depends(sessao_valida), s: Session = Depends(banco)) -> dict:
+    if not 1 <= meses <= novos_na_fe.MAX_MESES:
+        raise HTTPException(422, f"meses de 1 a {novos_na_fe.MAX_MESES}")
+    try:  # classificacao é o valor EXATO do cadastro (ex.: "1. Frequente"); outro valor é recusado
+        return novos_na_fe.dados_novos_na_fe(s, agora().date(), _igreja(s, igreja_id).id if igreja_id else None,
+                                             meses, classificacao)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 # ---------------- acompanhamento pastoral ----------------

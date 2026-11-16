@@ -225,8 +225,15 @@ def dados_ficha_igreja(s: Session, igreja: Igreja, hoje: date) -> dict:
         "cruzamentos": _cruzamentos(s, igreja.id, of_c),
         "acompanhamento": _acompanhamento(s, igreja.id, hoje),
         "comissao_intencional": _comissao_intencional(s, igreja, hoje),
+        "novos_na_fe": _novos_na_fe(s, igreja.id, hoje),
         "referencias": dados_referencias(s),
     }
+
+
+def _novos_na_fe(s: Session, igreja_id: int, hoje: date) -> dict:
+    """Quantos batizados nos últimos 12 meses (Data de Batismo do ACMS); os nomes ficam em pastoral/novos_na_fe."""
+    from assessor.pastoral import novos_na_fe
+    return novos_na_fe.total_da_igreja(s, igreja_id, hoje)
 
 
 def _comissao_intencional(s: Session, igreja: Igreja, hoje: date) -> dict:
@@ -272,6 +279,7 @@ def dados_distrito(s: Session, hoje: date) -> dict:
             "dizimo_regulares": reg["regulares"] if reg else None, "dizimo_total": reg["total"] if reg else None,
             "dizimo_recorrentes": reg["recorrentes"] if reg else None,
             "ci_com_dados": ci["com_dados"], "ci_total": ci["total"],
+            "novos_na_fe": _novos_na_fe(s, i.id, hoje)["total"],
         })
     return {
         "c1s1_geral": _geral(_oficiais(s, "c1s1", None).get("geral")),

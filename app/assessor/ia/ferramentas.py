@@ -25,7 +25,7 @@ from assessor.ia import custos
 from assessor.indicadores import painel
 from assessor.models import Igreja, Membro
 from assessor.mordomia import fidelidade, fidelidade_whatsapp
-from assessor.pastoral import aniversarios, escola_sabatina, escola_sabatina_whatsapp, liderancas
+from assessor.pastoral import aniversarios, escola_sabatina, escola_sabatina_whatsapp, liderancas, novos_na_fe
 from assessor.planejamento import consulta
 
 MAX_ITENS = 150  # listas maiores que isso vão cortadas, com aviso à IA (nunca em silêncio)
@@ -87,6 +87,9 @@ def _classificacao(ctx: Contexto, texto: str | None) -> str:
         return ""
     valores = [v for v in ctx.s.scalars(select(distinct(Membro.classificacao))) if v]
     alvo = normalizar(texto).rstrip("s")
+    for v in valores:  # nome inteiro primeiro: "frequentes" é "1. Frequente", não "2. Não frequente"
+        if alvo and alvo == normalizar(v.split(". ", 1)[-1]):
+            return v
     for v in valores:
         if alvo and alvo in normalizar(v):
             return v
@@ -198,6 +201,21 @@ def _aniversarios(ctx: Contexto, a: dict) -> dict:
     ig = _igreja(ctx, a.get("igreja"))
     return membros.dados_aniversarios_mes(ctx.s, int(a.get("mes") or hoje.month), int(a.get("ano") or hoje.year),
                                           ig.id if ig else None)
+
+
+def _novos_na_fe(ctx: Contexto, a: dict) -> dict:
+    ig = _igreja(ctx, a.get("igreja"))
+    meses = novos_na_fe.JANELA_MESES if a.get("meses") is None else a["meses"]
+    classificacao = _classificacao(ctx, a.get("classificacao"))  # valor EXATO do cadastro (ou erro com os existentes)
+    try:
+        d = novos_na_fe.dados_novos_na_fe(ctx.s, ctx.agora.date(), ig.id if ig else None, int(meses), classificacao)
+    except (TypeError, ValueError) as e:
+        raise ErroFerramenta(str(e)) from e
+    if not ig and d["total"] > MAX_ITENS:  # distrito grande: totais por igreja; nomes só por igreja
+        for linha in d["por_igreja"]:
+            linha["pessoas"] = []
+        d["aviso"] = f"{d['total']} nomes: mostrando só o total por igreja; peça uma igreja para ver os nomes"
+    return d
 
 
 def _igreja_ficha(ctx: Contexto, a: dict) -> dict:
@@ -323,6 +341,13 @@ FERRAMENTAS: list[Ferramenta] = [
     Ferramenta("aniversarios", "Aniversariantes: de um mês (mes/ano/igreja) ou dos próximos N dias (proximos_dias).",
                {"mes": {"type": "integer"}, "ano": {"type": "integer"}, "igreja": _IGREJA,
                 "proximos_dias": {"type": "integer"}}, [], _aniversarios),
+    Ferramenta("novos_na_fe", "Novos na fé: membros batizados (batismo, rebatismo ou profissão de fé) nos últimos "
+               "12 meses (ou `meses`), de uma igreja ou uma linha por igreja. Vem da Data de Batismo do cadastro do "
+               "ACMS; informa membros sem essa data. Com `classificacao` (ex.: frequentes, a resgatar) filtra pelo valor "
+               "exato do cadastro; sempre traz a contagem por classificação de cada igreja.",
+               {"igreja": _IGREJA, "meses": {"type": "integer", "description": "janela em meses (padrão 12)"},
+                "classificacao": {"type": "string", "description": "classificação GER (ex.: frequentes, a resgatar)"}},
+               [], _novos_na_fe),
     Ferramenta("ficha_igreja", "Tudo de uma igreja: cadastro, 7Mount (C1S1 e Integrados), todos os indicadores do "
                "Power BI, fidelidade agregada, Escola Sabatina, cruzamentos ACMS×Power BI, visitas. Fontes incluídas.",
                {"igreja": _IGREJA}, ["igreja"], _igreja_ficha),
