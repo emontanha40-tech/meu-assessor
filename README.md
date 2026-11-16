@@ -116,8 +116,10 @@ Respostas com 🔒 são de uma pessoa só (a pedida), ficam fora do histórico e
 ## Leitura mensal dos indicadores
 
 No dia em que o Power BI atualiza (C1S1 ~dia 9, Integrados ~dia 16), o assessor avisa no grupo. A leitura é feita
-com o pastor no navegador do Claude (skill `ler-indicadores`), gravada com
-`python -m assessor.indicadores.leituras <arquivo>.json --enviar` e mandada ao grupo.
+com o pastor no navegador do Claude (skill `ler-indicadores`). O comando
+`python -m assessor.indicadores.leituras <arquivo>.json` mostra só a **prévia** (nada é gravado nem enviado);
+com o ok do pastor, `... --gravar` grava e `... --gravar --enviar` grava e manda o resumo ao grupo
+(`--enviar` sozinho é recusado).
 Fidelidade (ACMS) e Escola Sabatina (Minha ES) entram pelos comandos de importação descritos na skill.
 
 ## Cadastro de membros (ACMS)

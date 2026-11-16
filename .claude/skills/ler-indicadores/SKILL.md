@@ -64,8 +64,9 @@ Anotar a data de chegada de cada e-mail para confirmar o ciclo de atualização 
 ## 3. Gravar e mandar
 1. Montar `app/dados/indicadores/AAAA-MM-c1s1.json` e `AAAA-MM-bim.json` no formato de
    `assessor/indicadores/leituras.py` (o mês é o mês fechado). Só números lidos; nada estimado.
-2. Mostrar o resumo ao pastor e, com o ok dele, gravar e enviar ao grupo:
-   `docker compose exec -T app python -m assessor.indicadores.leituras /app/dados/indicadores/<arquivo>.json --enviar`
+2. Prévia primeiro (não grava nem envia): `docker compose exec -T app python -m assessor.indicadores.leituras /app/dados/indicadores/<arquivo>.json`.
+   Mostrar o resumo ao pastor e, **com o ok dele**, gravar (`... <arquivo>.json --gravar`). Só com autorização
+   específica para enviar ao grupo: `... <arquivo>.json --gravar --enviar` (`--enviar` sozinho é recusado).
 3. Se houver CSV novo do ACMS: importar com `--referencia=AAAA-MM-DD` (o histórico de mudanças fica guardado).
 4. Fidelidade (dízimo e, se quiser, oferta): no ACMS, "Fidelidade da Igreja" → período = mês fechado, 4 vezes,
    "Nome de Membros", Excel, Mostrar Todo Distrito. O arquivo cai em Downloads; mover para `app/dados/acms/` e:
