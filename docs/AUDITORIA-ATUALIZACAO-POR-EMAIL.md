@@ -39,6 +39,8 @@ oferece") e não trazem os números. Servem de **gatilho**, não de fonte. Lacun
 C1S1 de novembro/2025 e fevereiro/2026), e **não há nenhum depois de 15/06/2026** na busca. Não sei se o envio parou
 ou se a busca não mostrou todos; **não dá para contar com esse informativo para outubro/2026**.
 
+**Botão "Enviar agora" da assinatura BIM:** Em 16/11/2026, o pastor clicou no botão "Enviar agora" na assinatura BIM "Meu Assessor - BIM Visao Geral" no Power BI, confirmando na tela "Assinatura enviada". Nenhum e-mail chegou em 18/11/2026 (tentativa sem êxito). Causa **não verificada** (possivelmente migração da plataforma ou problema de configuração do Power BI).
+
 ## 3. O que exige exportação humana
 
 | Fonte | Chega por e-mail? | Como entra hoje |
