@@ -122,7 +122,8 @@ possível, o CSV de membros do ACMS. Outubro/2026 já marcado como feito (setemb
 - Tabela `indicador_valor` (um número por mês, boletim, indicador, distrito/igreja, fonte oficial/projeção).
 - Catálogo `assessor/indicadores/catalogo.py` com piso e teto do C1S1 (fórmula oficial).
 - Depois de cada leitura: JSON em `app/dados/indicadores/AAAA-MM-boletim.json` e
-  `python -m assessor.indicadores.leituras <json> --enviar` grava e manda o resumo no grupo
+  `python -m assessor.indicadores.leituras <json>` mostra a prévia (não grava); `... --gravar` grava e
+  `... --gravar --enviar` grava e manda o resumo no grupo (desde 16/11/2026; antes gravava na hora)
   (distrito, cada indicador com meta ✅/⚠️, variação contra o mês anterior, onde há mais pontos a ganhar, igrejas,
   alerta de chamada da ES não lançada).
 - No WhatsApp: "meus pontos", "7mount", "boletim", "indicadores do Power BI" mostram o último resumo.

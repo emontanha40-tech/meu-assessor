@@ -9,13 +9,21 @@ A leitura é feita junto com o pastor (navegador do Claude, conta da igreja) e s
                                                  "pontos": 962, "meta": null}, ...}},
      "igrejas": [{"nome": "Sertaneja", "geral": {...}, "indicadores": {...}}, ...]}
 
-Uso (dentro do container):  python -m assessor.indicadores.leituras arquivo.json [--enviar]
-Gravar de novo o mesmo mês substitui os números (não duplica).
+Uso (dentro do container):
+
+    python -m assessor.indicadores.leituras arquivo.json                      # PRÉVIA: não grava, não envia
+    python -m assessor.indicadores.leituras arquivo.json --gravar             # grava (depois do ok do pastor)
+    python -m assessor.indicadores.leituras arquivo.json --gravar --enviar    # grava e, se deu certo, manda ao grupo
+
+`--enviar` sozinho é recusado: só se envia o que foi gravado com sucesso. Gravar de novo o mesmo mês substitui os
+números (não duplica). Códigos de saída: 0 ok; 1 erro (nada gravado nem enviado); 2 uso errado (nada feito);
+3 gravado, mas o envio ao grupo falhou.
 """
 import json
 import sys
+from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from assessor.comum import igreja_por_nome
@@ -40,6 +48,21 @@ def _gravar_linha(s: Session, chave: dict, dados: dict, origem: str, igreja_id: 
 
 
 def gravar(s: Session, leitura: dict) -> int:
+    """Aplica a leitura e grava (commit). É a função que os demais módulos e testes usam: comportamento inalterado."""
+    n = _aplicar(s, leitura)
+    s.commit()
+    return n
+
+
+def _existentes(s: Session, leitura: dict) -> int:
+    """Quantos números oficiais deste boletim e mês já estão no banco (a gravação os substitui)."""
+    return s.scalar(select(func.count()).select_from(IndicadorValor).where(
+        IndicadorValor.periodo == leitura["periodo"], IndicadorValor.boletim == leitura["boletim"],
+        IndicadorValor.fonte == "oficial")) or 0
+
+
+def _aplicar(s: Session, leitura: dict) -> int:
+    """Põe os números na sessão SEM fazer commit: quem chama decide se grava (commit) ou desfaz (rollback)."""
     periodo, boletim = leitura["periodo"], leitura["boletim"]
     if boletim not in CATALOGO:
         raise ValueError(f"boletim desconhecido: {boletim}")
@@ -59,7 +82,6 @@ def gravar(s: Session, leitura: dict) -> int:
                 raise ValueError(f"indicador desconhecido no {boletim}: {codigo}")
             _gravar_linha(s, {**base, "indicador": codigo}, dados, origem, cad.id if cad else None)
             n += 1
-    s.commit()
     return n
 
 
@@ -135,23 +157,75 @@ def consultar(s: Session) -> str:
                                                "Power BI atualizar, eu te lembro e lemos juntos.")
 
 
-def main(argv: list[str]) -> None:
-    from assessor.config import get_settings
-    from assessor.db import SessionLocal
-    from assessor.main import obter_canal
-    from assessor.processamento import enviar
+OPCOES = {"--gravar", "--enviar"}
+USO = ("Uso: python -m assessor.indicadores.leituras <arquivo.json> [--gravar [--enviar]]\n"
+       "Sem opções: só mostra a prévia (nada é gravado nem enviado).")
 
-    leitura = json.loads(open(argv[0], encoding="utf-8").read())
+
+def main(argv: list[str]) -> int:
+    """Comando de terminal. PRÉVIA por padrão: calcula tudo e desfaz (rollback). Só `--gravar` persiste, e
+    `--enviar` só vale junto com `--gravar`, depois que a gravação deu certo. Devolve o código de saída."""
+    opcoes = [a for a in argv if a.startswith("--")]
+    arquivos = [a for a in argv if not a.startswith("--")]
+    if len(arquivos) != 1 or set(opcoes) - OPCOES:
+        print(f"{USO}\nNada foi gravado nem enviado.")
+        return 2
+    com_gravar, com_enviar = "--gravar" in opcoes, "--enviar" in opcoes
+    if com_enviar and not com_gravar:
+        print("⛔ --enviar só vale junto com --gravar (só se envia o que foi gravado com sucesso).\n"
+              "Nada foi gravado nem enviado.")
+        return 2
+    try:
+        leitura = json.loads(Path(arquivos[0]).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as erro:
+        print(f"⛔ Não consegui ler o arquivo: {erro}\nNada foi gravado nem enviado.")
+        return 1
+
+    from assessor.db import SessionLocal
     with SessionLocal() as s:
-        n = gravar(s, leitura)
-        texto = resumo(s, leitura["periodo"], leitura["boletim"])
-        print(f"{n} números gravados.\n\n{texto}")
-        if faltam := igrejas_sem_cadastro(s, leitura):
+        try:
+            existentes = _existentes(s, leitura)
+            n = _aplicar(s, leitura)
+            texto = resumo(s, leitura["periodo"], leitura["boletim"])
+            faltam = igrejas_sem_cadastro(s, leitura)
+            if com_gravar:
+                s.commit()
+            else:
+                s.rollback()  # prévia: nada fica no banco
+        except Exception as erro:  # leitura malformada ou falha do banco: desfaz tudo e não envia nada
+            s.rollback()
+            print(f"⛔ Nada foi gravado nem enviado: {erro!r}")
+            return 1
+
+        substitui = (f"substitui {existentes} números já gravados" if existentes
+                     else "nenhum número deste mês estava gravado")
+        corpo = texto or "(sem resumo: a leitura não traz os dados do distrito)"
+        if com_gravar:
+            print(f"{n} números gravados ({substitui}).\n\n{corpo}")
+        else:
+            print(f"🔎 PRÉVIA — nada foi gravado nem enviado. {n} números seriam gravados ({substitui}).\n\n{corpo}")
+        if faltam:
             print(f"\n⚠️ Igrejas do Power BI sem par no cadastro (confira o nome): {', '.join(faltam)}")
-        if "--enviar" in argv and texto:
+        if not com_gravar:
+            print("\nPara gravar, rode de novo com --gravar. Para gravar e mandar ao grupo: --gravar --enviar.")
+            return 0
+        if not com_enviar:
+            return 0
+        if not texto:
+            print("\nSem resumo para enviar.")
+            return 0
+        try:
+            from assessor.config import get_settings
+            from assessor.main import obter_canal
+            from assessor.processamento import enviar
             enviar(s, obter_canal(), get_settings().grupo_id, texto)
-            print("\n(enviado ao grupo)")
+        except Exception as erro:
+            print(f"\n⚠️ Gravado, mas o envio ao grupo falhou: {erro!r}. Rode o mesmo comando de novo para tentar "
+                  "enviar (a gravação não duplica).")
+            return 3
+        print("\n(enviado ao grupo)")
+        return 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    raise SystemExit(main(sys.argv[1:]))
