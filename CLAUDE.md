@@ -42,3 +42,10 @@ Leia `docs/PRINCIPIOS.md` antes de mudar comportamento. Em resumo:
   vira regra **e** teste; o uso real (`app/dados/uso_cerebro.jsonl`) orienta os ajustes; melhorias são sugeridas
   ("💡"), nunca aplicadas sozinhas. As regras do pastor estão acima de tudo.
 
+@AGENTS.md
+
+@docs/ROTINA-TRABALHO.md
+
+@docs/CONTEXTO-AGENTES.md
+
+@PROGRESSO.md
