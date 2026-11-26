@@ -1,10 +1,4 @@
-<!-- ambiente-comum-agentes-20261115 -->
-Leia AGENTS.md e PROGRESSO.md na raiz deste projeto antes de trabalhar. Preserve as regras específicas do projeto.
+# Contexto — meu-assessor
 
-@AGENTS.md
-
-@docs/ROTINA-TRABALHO.md
-
-@docs/CONTEXTO-AGENTES.md
-
-@PROGRESSO.md
+Antes de agir, leia apenas `MAPA.md` e `STATUS_ATUAL.md` (e `AGENTS.md` se existir nesta pasta).
+Mantenha o foco estrito nesta pasta; só acesse outros projetos se solicitado.
