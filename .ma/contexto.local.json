@@ -1,0 +1,10 @@
+{
+  "raiz": "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor",
+  "git_dir": "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/.git",
+  "branch": "dev/python-3.14.10",
+  "python": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+  "docker": "/Users/Windows/.docker/bin/docker",
+  "docker_socket": "unix:///Users/Windows/.docker/run/docker.sock",
+  "hook": "/Users/Windows/Documents/Meu assessor/Projetos/meu-assessor/.git/hooks/pre-push",
+  "hook_conteudo": "#!/bin/sh\n# Examina referências de DESTINO recebidas pelo protocolo pre-push do Git.\n# Não conecta ao remoto e não modifica referências ou arquivos.\nwhile IFS=' ' read -r origem hash_origem destino hash_destino extra; do\n    if [ -z \"$origem\" ] || [ -z \"$hash_origem\" ] || [ -z \"$destino\" ] || [ -z \"$hash_destino\" ] || [ -n \"$extra\" ]; then\n        printf '%s\\n' 'MA BLOQUEADO: entrada pre-push inválida.' >&2\n        exit 2\n    fi\n    case \"$destino\" in\n        refs/heads/main|refs/heads/master)\n            printf '%s\\n' \"MA BLOQUEADO: atualização ou exclusão da branch principal ($destino).\" >&2\n            exit 2\n            ;;\n        refs/*) ;;\n        *)\n            printf '%s\\n' 'MA BLOQUEADO: referência de destino inválida.' >&2\n            exit 2\n            ;;\n    esac\ndone\nexit 0\n"
+}

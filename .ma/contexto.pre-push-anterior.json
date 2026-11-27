@@ -1,0 +1,10 @@
+{
+  "raiz": "/Users/Windows/Projetos/meu-assessor",
+  "git_dir": "/Users/Windows/Projetos/meu-assessor/.git",
+  "branch": "dev/python-3.14.10",
+  "python": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+  "docker": "/Users/Windows/.docker/bin/docker",
+  "docker_socket": "unix:///Users/Windows/.docker/run/docker.sock",
+  "hook": "/Users/Windows/Projetos/meu-assessor/.git/hooks/pre-push",
+  "hook_conteudo": "#!/bin/sh\n# Meu Assessor: nenhum push autorizado nesta fase.\nprintf \"%s\\n\" \"MA BLOQUEADO: push desabilitado, inclusive para main.\" >&2\nexit 2\n"
+}

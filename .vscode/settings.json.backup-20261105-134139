@@ -1,0 +1,10 @@
+{
+  "terminal.integrated.cwd": "${workspaceFolder}",
+  "terminal.integrated.profiles.osx": {
+    "MA — Sessão protegida": {
+      "path": "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3",
+      "args": ["-B", "/Users/Windows/Projetos/meu-assessor/scripts/ma.py", "--ambiente", "desenvolvimento", "desenvolvimento"]
+    }
+  },
+  "terminal.integrated.defaultProfile.osx": "MA — Sessão protegida"
+}
